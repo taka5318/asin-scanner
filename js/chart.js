@@ -24,6 +24,10 @@ export class TimeChart {
     this.canvas = canvas;
     this.ctx = canvas.getContext('2d');
     this.opts = Object.assign({ format: (v) => String(v), invertY: false, minHeight: 150 }, opts);
+    // 高さは最初に決めて固定する。CSSの height:auto のままだと、非表示の間に描いた
+    // 幅1pxの絵の縦横比で、表示した瞬間に何万pxもの縦長になる（買取グラフで起きていた）
+    this.height = Math.max(this.opts.minHeight, Number(canvas.getAttribute('height')) || 0);
+    canvas.style.height = this.height + 'px';
     this.series = [];
     this.hover = null;
     this.tooltip = null;
@@ -101,8 +105,9 @@ export class TimeChart {
     if (this.frame) { cancelAnimationFrame(this.frame); this.frame = 0; }
     const c = this.canvas;
     const box = c.getBoundingClientRect();
-    const w = Math.max(1, box.width);
-    const h = Math.max(this.opts.minHeight, box.height || this.opts.minHeight);
+    if (!box.width) return;   // 非表示の間は描かない。表示されたら幅の変化で描き直す
+    const w = box.width;
+    const h = this.height;
     const dpr = DPR();
     // 大きさを代入すると同じ値でも描画領域を作り直すので、変わったときだけにする
     const pw = Math.round(w * dpr), ph = Math.round(h * dpr);

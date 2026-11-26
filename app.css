@@ -290,6 +290,18 @@ input:focus-visible, button:focus-visible, a:focus-visible, summary:focus-visibl
 .product-links a { color: var(--series-1); }
 
 /* ---------- 指標 ---------- */
+/* 出品規制と、Keepaの現在値・7/30/90日平均の表 */
+.restriction-line { display: flex; align-items: center; gap: 8px; margin: 0 0 8px; font-size: 14px; color: var(--text-secondary); }
+.status-badge { font-size: 13px; font-weight: 700; padding: 2px 10px; border-radius: 999px; }
+.avg-table { width: 100%; border-collapse: collapse; font-size: 13px; font-variant-numeric: tabular-nums; }
+.avg-table th, .avg-table td { padding: 6px 2px; text-align: right; white-space: nowrap; }
+.avg-table thead th { font-size: 11.5px; font-weight: 400; color: var(--text-muted); }
+.avg-table tbody th { text-align: left; font-weight: 400; color: var(--text-secondary); }
+.avg-table tbody tr { border-top: 1px solid var(--grid); }
+.avg-table .now { font-weight: 700; }
+.avg-table .is-good { color: var(--good); }
+.avg-table .is-critical { color: var(--critical); }
+.avg-table + .hint { margin-bottom: 10px; }
 .stats { display: grid; grid-template-columns: repeat(2, 1fr); gap: 10px; }
 @media (min-width: 420px) { .stats { grid-template-columns: repeat(3, 1fr); } }
 .stat { border: 1px solid var(--border); border-radius: 10px; padding: 9px 10px; }

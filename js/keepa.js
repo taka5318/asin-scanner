@@ -70,6 +70,66 @@ export function sliceSince(series, sinceMs) {
   return out;
 }
 
+// 直近 days 日の平均。Keepaの履歴は「次に変わるまでその値」の階段なので、
+// 値が続いた時間の長さで重みを付ける（Keepa自身の平均と同じ考え方）。在庫切れ(null)の間は数えない
+export function windowAverage(series, days, now = Date.now()) {
+  const start = now - days * 86400000;
+  let sum = 0, weight = 0;
+  for (let i = 0; i < series.length; i++) {
+    const p = series[i];
+    const from = Math.max(p.t, start);
+    const to = Math.min(i + 1 < series.length ? series[i + 1].t : now, now);
+    if (to <= from || p.v === null) continue;
+    sum += p.v * (to - from);
+    weight += to - from;
+  }
+  return weight ? sum / weight : null;
+}
+
+// 直近 days 日のうち、値があった（＝在庫があった）時間の割合 0〜100。履歴が無ければ null
+export function presenceRate(series, days, now = Date.now()) {
+  if (!series.length) return null;
+  const start = Math.max(now - days * 86400000, series[0].t);
+  if (now <= start) return null;
+  let present = 0;
+  for (let i = 0; i < series.length; i++) {
+    const from = Math.max(series[i].t, start);
+    const to = Math.min(i + 1 < series.length ? series[i + 1].t : now, now);
+    if (to > from && series[i].v !== null) present += to - from;
+  }
+  return (present / (now - start)) * 100;
+}
+
+/**
+ * 結果画面の「現在・7日・30日・90日」の表。
+ * 30日・90日はKeepaの公式の平均（keepa.comの表示と同じ数字）を使い、
+ * Keepaが出さない7日平均と、公式値が欠けたときだけ履歴から計算する。
+ * Amazon本体は値段ではなく「売っていた時間の割合」を出す
+ */
+export function averageSummary(p, now = Date.now()) {
+  const avg = (series, days, official) => official ?? windowAverage(series, days, now);
+  const row = (key, series) => ({
+    current: p.current[key],
+    d7: avg(series, 7, null),
+    d30: avg(series, 30, p.avg30[key]),
+    d90: avg(series, 90, p.avg90[key]),
+  });
+  // Amazonが一度も売っていない商品は、Keepaに本体の履歴そのものが無い
+  const amazonRate = (days, oos) => (oos !== null && oos !== undefined ? 100 - oos
+    : (p.series.amazon.length ? presenceRate(p.series.amazon, days, now) : 0));
+  return {
+    rank: row('rank', p.series.rank),
+    buyBox: row('buyBox', p.series.buyBox),
+    countNew: row('countNew', p.series.countNew),
+    amazon: {
+      current: p.current.amazon,
+      d7: amazonRate(7, null),
+      d30: amazonRate(30, p.oosAmazon30),
+      d90: amazonRate(90, p.oosAmazon90),
+    },
+  };
+}
+
 // 系列の最後の有効値（在庫切れ中なら null）
 export function lastValue(series) {
   for (let i = series.length - 1; i >= 0; i--) {
@@ -138,17 +198,20 @@ export function normalizeProduct(p) {
       buyBox: stat(s.avg30, CSV.BUY_BOX),
       newPrice: stat(s.avg30, CSV.NEW),
       rank: stat(s.avg30, CSV.SALES),
+      countNew: stat(s.avg30, CSV.COUNT_NEW),
     },
     avg90: {
       buyBox: stat(s.avg90, CSV.BUY_BOX),
       newPrice: stat(s.avg90, CSV.NEW),
       rank: stat(s.avg90, CSV.SALES),
+      countNew: stat(s.avg90, CSV.COUNT_NEW),
     },
     // ランキングの下落回数＝おおよその販売回数。Keepaが公式に出している指標
     drops30: numOrNull(s.salesRankDrops30),
     drops90: numOrNull(s.salesRankDrops90),
     drops180: numOrNull(s.salesRankDrops180),
     // Amazon本体が在庫切れだった期間の割合（高いほど本体が居ない＝狙い目）
+    oosAmazon30: s.outOfStockPercentage30 ? numOrNull(s.outOfStockPercentage30[CSV.AMAZON]) : null,
     oosAmazon90: s.outOfStockPercentage90 ? numOrNull(s.outOfStockPercentage90[CSV.AMAZON]) : null,
     series,
     raw: p,

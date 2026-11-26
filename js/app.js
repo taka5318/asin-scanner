@@ -1,7 +1,7 @@
 // =====================================================================
 //  ASINスキャナ — 画面まわりの制御
 // =====================================================================
-import { fetchJanName, fetchProducts, fetchRestriction, fetchSharedConfig, fetchKaitoriHistory, sliceSince } from './keepa.js';
+import { averageSummary, fetchJanName, fetchProducts, fetchRestriction, fetchSharedConfig, fetchKaitoriHistory, sliceSince } from './keepa.js';
 import { calcProfit, judge, judgeLabel } from './profit.js';
 import { TimeChart } from './chart.js';
 import { BarcodeScanner, decodeImageFile, isCameraAvailable, isValidGtin, normalizeCode, unlockFeedbackAudio } from './scanner.js';
@@ -9,7 +9,7 @@ import { extractModelNumber, matchesModel, variationEntries } from './model.js';
 import * as store from './store.js';
 
 // 直したらここを上げる。ヘッダーに出るので「更新したつもりで古いまま」に気づける
-export const APP_VERSION = '1.6.3';
+export const APP_VERSION = '1.7.0';
 
 const ASIN_RE = /^(B[0-9A-Z]{9}|\d{9}[\dX])$/i;
 
@@ -809,25 +809,59 @@ function renderKaitori(result) {
 }
 
 function renderStats(p) {
+  renderAverageTable(p);
+
   const cells = [];
   const push = (label, value, note, tone) => cells.push(
     `<div class="stat"><span class="stat-label">${label}</span>
      <span class="stat-value${tone ? ' is-' + tone : ''}">${value}</span>
      ${note ? `<span class="stat-note">${note}</span>` : ''}</div>`);
 
-  push('カート価格', yen(p.current.buyBox), p.avg90.buyBox ? `90日平均 ${yen(p.avg90.buyBox)}` : '');
   push('新品最安', yen(p.current.newPrice), '');
-  push('Amazon本体', p.current.amazon === null ? '不在' : yen(p.current.amazon),
-    p.current.amazon === null ? '本体は今売っていない' : 'カートは取りにくい',
-    p.current.amazon === null ? 'good' : 'warning');
   push('30日の販売数', p.drops30 === null ? '—' : `約${p.drops30}回`,
     p.drops90 === null ? '' : `90日で約${p.drops90}回`,
     p.drops30 === null ? null : (p.drops30 >= state.settings.minDrops30 ? 'good' : 'critical'));
-  push('新品出品者', p.current.countNew === null ? '—' : `${p.current.countNew}人`, '',
-    p.current.countNew === null ? null : (p.current.countNew > state.settings.maxCountNew ? 'critical' : 'good'));
-  push('ランキング', p.current.rank === null ? '—' : '#' + num(p.current.rank), p.category || '');
 
   $('stats').innerHTML = cells.join('');
+}
+
+// ランキング・カート価格・新品出品者・Amazon本体の「現在／7日／30日／90日」
+function renderAverageTable(p) {
+  const a = averageSummary(p);
+  const rank = (v) => (v === null || v === undefined ? '—' : '#' + num(Math.round(v)));
+  const people = (v) => (v === null || v === undefined ? '—' : `${Math.round(v * 10) / 10}人`);
+  const rate = (v) => (v === null || v === undefined ? '—' : `${Math.round(v)}%`);
+  const cell = (text, tone, now) => `<td class="${[now ? 'now' : '', tone ? 'is-' + tone : ''].join(' ').trim()}">${text}</td>`;
+  const row = (label, r, fmt, nowText, nowTone) => `<tr><th scope="row">${label}</th>`
+    + cell(nowText ?? fmt(r.current), nowTone, true)
+    + cell(fmt(r.d7)) + cell(fmt(r.d30)) + cell(fmt(r.d90)) + '</tr>';
+
+  const countTone = p.current.countNew === null ? null
+    : (p.current.countNew > state.settings.maxCountNew ? 'critical' : 'good');
+  const amazonNow = p.current.amazon === null ? '不在' : 'いる';
+  $('avg-table').innerHTML = '<thead><tr><th scope="col"></th><th scope="col">現在</th>'
+    + '<th scope="col">7日平均</th><th scope="col">30日平均</th><th scope="col">90日平均</th></tr></thead><tbody>'
+    + row('ランキング', a.rank, rank)
+    + row('カート価格', a.buyBox, yen)
+    + row('新品出品者', a.countNew, people, null, countTone)
+    + row('Amazon本体', a.amazon, rate, amazonNow, p.current.amazon === null ? 'good' : 'critical')
+    + '</tbody>';
+}
+
+// 出品規制は判定の理由にも出るが、商品を見た瞬間に分かるよう表の上にも出す
+const RESTRICTION_VIEW = {
+  '◯': ['good', '出品可'],
+  '△': ['warning', '要申請（規制あり）'],
+  '✕': ['critical', '出品不可（規制）'],
+};
+
+function renderRestriction(r) {
+  const badge = $('restriction-badge');
+  const [tone, text] = RESTRICTION_VIEW[r && r.status]
+    || ['warning', r && r.code === 'PENDING' ? '確認中…'
+      : `未確認${r && r.message ? `（${r.message}）` : ''}`];
+  badge.className = 'status-badge badge-' + tone;
+  badge.textContent = text;
 }
 
 /* ------- 利益と判定（入力のたびに引き直す） ------- */
@@ -858,6 +892,7 @@ function renderProfitAndVerdict() {
   $('bd-margin').textContent = profit.marginPct === null || !profit.cost ? '—' : profit.marginPct.toFixed(1) + '%';
   $('bd-roi').textContent = profit.roiPct === null ? '—' : profit.roiPct.toFixed(0) + '%';
 
+  renderRestriction(state.restriction);
   const verdict = judge(p, profit, state.restriction, {
     minMarginPct: Number(state.settings.minMarginPct),
     minProfitYen: Number(state.settings.minProfitYen),
@@ -919,16 +954,31 @@ function seriesColor(n) {
  * Keepa公式のグラフ画像を出す。
  * キー不要の公開URL（graph.keepa.com）なのでAPIトークンを消費せず、
  * GAS経由設定(preferProxy)でも同じように出る。
- * 落ちてきたら表示、駄目なら隠す。自前グラフが下にあるので消えても困らない。
+ * 届いたら表示する。駄目なら壊れた画像は出さず、読めなかったことと開き方を書く
+ * （黙って消すと「グラフが無い商品」と見分けがつかない）。
  */
 function renderKeepaGraph(p) {
-  const box = $('keepa-graph-box');
   const img = $('keepa-graph');
+  const status = $('keepa-graph-status');
   $('keepa-graph-link').href = 'https://keepa.com/#!product/5-' + encodeURIComponent(p.asin);
-  box.hidden = true;
-  img.onload = () => { box.hidden = false; };
-  img.onerror = () => { box.hidden = true; };
-  img.src = graphImageUrl(p.asin);
+  img.hidden = true;
+  status.hidden = false;
+  status.textContent = 'Keepaのグラフを読み込み中…';
+  const shown = () => { img.hidden = false; status.hidden = true; };
+  const failed = () => {
+    img.hidden = true;
+    status.textContent = 'Keepaのグラフ画像を読み込めませんでした。上の「Keepa」から開いて確認してください（下の「推移」にもグラフがあります）。';
+  };
+  img.onload = shown;
+  img.onerror = failed;
+  // 同じURLを入れ直しても読み込みは起き直さない（onloadもonerrorも来ない）。
+  // 読み終わっている絵は、その結果をそのまま出す
+  const url = graphImageUrl(p.asin);
+  if (img.getAttribute('src') === url) {
+    if (img.complete) (img.naturalWidth > 0 ? shown : failed)();
+    return;
+  }
+  img.src = url;
 }
 
 function drawCharts() {
