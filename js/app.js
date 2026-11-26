@@ -9,7 +9,7 @@ import { extractModelNumber, matchesModel, variationEntries } from './model.js';
 import * as store from './store.js';
 
 // 直したらここを上げる。ヘッダーに出るので「更新したつもりで古いまま」に気づける
-export const APP_VERSION = '1.7.0';
+export const APP_VERSION = '1.8.0';
 
 const ASIN_RE = /^(B[0-9A-Z]{9}|\d{9}[\dX])$/i;
 
@@ -46,6 +46,7 @@ const state = {
   // lookupRequest は検索ごと、productRequest は商品を表示するたびに進める
   lookupRequest: 0,
   productRequest: 0,
+  candidateCharts: [],   // 候補一覧の小さいグラフ。一覧を作り直すときに片付ける
 };
 
 // 新しい版が届いたが、入力の途中なので読み直しを待っている
@@ -463,6 +464,8 @@ async function lookupByName(code, request) {
 
 function showCandidates(products, found) {
   state.explorerRequest++;
+  state.candidateCharts.forEach((chart) => chart.destroy());
+  state.candidateCharts = [];
   $('model-explorer').hidden = true;
   $('model-graph-list').replaceChildren();
   $('model-explorer').querySelectorAll('.btn-more').forEach((button) => button.remove());
@@ -479,7 +482,13 @@ function showCandidates(products, found) {
   const ul = $('candidate-list');
   ul.innerHTML = '';
   for (const p of products) {
+    // 候補1件 = 左に商品名と数字、右にKeepaのグラフ（狭い画面では縦に並ぶ）
     const li = document.createElement('li');
+    li.className = 'candidate';
+    const body = document.createElement('div');
+    body.className = 'candidate-body';
+    const info = document.createElement('div');
+    info.className = 'candidate-info';
     const btn = document.createElement('button');
     btn.type = 'button';
     btn.className = 'candidate-select';
@@ -493,16 +502,12 @@ function showCandidates(products, found) {
     const title = document.createElement('strong');
     title.textContent = p.title || p.asin;
     const meta = document.createElement('small');
-    meta.textContent = `${p.asin} · ${p.current.buyBox ? yen(p.current.buyBox) : '価格不明'} · 30日${p.drops30 ?? '—'}回`;
+    meta.className = 'mono';
+    meta.textContent = p.asin;
     content.append(title, document.createElement('br'), meta);
     btn.appendChild(content);
-    btn.addEventListener('click', () => {
-      state.explorerRequest++;
-      $('candidates').hidden = true;
-      $('loading').hidden = false;
-      showProduct(p);
-    });
-    li.appendChild(btn);
+    btn.addEventListener('click', () => selectCandidate(p));
+    info.append(btn, candidateStats(p));
     const model = found ? extractModelNumber(p, found.name) : '';
     const hasVariants = hasVariationsHint(p);
     if (model || hasVariants) {
@@ -519,11 +524,100 @@ function showCandidates(products, found) {
       if (hasVariants) {
         actions.appendChild(variationButton(p));
       }
-      li.appendChild(actions);
+      info.appendChild(actions);
     }
+    body.append(info, candidateCharts(p));
+    li.appendChild(body);
     ul.appendChild(li);
   }
   $('candidates').hidden = false;
+}
+
+// 候補の右側に、keepa.comと同じく「価格（カート・新品・Amazon）」と「ランキング」を小さく描く。
+// 検索で取れたKeepaの数字から描くので、トークンは使わない。
+// 見えない間は描かず、一覧が表示されて幅が付いたときに描く（TimeChartの決まり）
+function candidateCharts(p) {
+  const since = state.rangeDays ? Date.now() - state.rangeDays * 86400000 : 0;
+  const cut = (series) => sliceSince(series, since);
+  // 商品名検索ではカート価格を頼んでいない（選ぶと引き直して出す）
+  const noCartData = p.current.buyBox === null && !p.series.buyBox.length;
+  const priceSeries = [
+    { key: 'buyBox', label: 'カート', color: seriesColor(1), points: cut(p.series.buyBox),
+      emptyLabel: noCartData ? 'カート（選ぶと表示）' : '' },
+    { key: 'new', label: '新品', color: seriesColor(2), points: cut(p.series.newPrice) },
+    { key: 'amazon', label: 'Amazon', color: seriesColor(3), points: cut(p.series.amazon) },
+  ];
+  // カート（青）と並ぶので、ランキングは別の色にする
+  const rankSeries = [{ key: 'rank', label: 'ランキング', color: seriesColor(4), points: cut(p.series.rank) }];
+
+  const box = document.createElement('div');
+  box.className = 'candidate-charts';
+  const legend = document.createElement('div');
+  legend.className = 'legend';
+  legend.innerHTML = legendHtml([...priceSeries, ...rankSeries.map((s) => ({ ...s, label: 'ランキング（下）' }))]);
+  const canvas = (height, label) => {
+    const c = document.createElement('canvas');
+    c.height = height;
+    c.setAttribute('aria-label', label);
+    return c;
+  };
+  const priceCanvas = canvas(110, `${p.title || p.asin} の価格推移`);
+  const rankCanvas = canvas(70, `${p.title || p.asin} のランキング推移`);
+  const link = document.createElement('a');
+  link.className = 'keepa-open';
+  link.href = 'https://keepa.com/#!product/5-' + encodeURIComponent(p.asin);
+  link.target = '_blank';
+  link.rel = 'noopener noreferrer';
+  link.textContent = 'Keepaで開く';
+  box.append(legend, priceCanvas, rankCanvas, link);
+
+  const price = new TimeChart(priceCanvas, { format: (v) => '¥' + Math.round(v).toLocaleString('ja-JP'), minHeight: 0 });
+  const rank = new TimeChart(rankCanvas, { format: (v) => '#' + Math.round(v).toLocaleString('ja-JP'), invertY: true, minHeight: 0 });
+  price.setSeries(priceSeries);
+  rank.setSeries(rankSeries);
+  state.candidateCharts.push(price, rank);
+  return box;
+}
+
+// 商品名検索の候補はカート価格を持っていない（検索でカートまで頼むと、1件ごとに2トークン余計にかかる）。
+// 選んだ1件だけカート込みで引き直して、結果画面にカート価格とその推移を出す
+async function selectCandidate(p) {
+  state.explorerRequest++;
+  $('candidates').hidden = true;
+  $('loading').hidden = false;
+  let product = p;
+  if (p.current.buyBox === null && !p.series.buyBox.length) {
+    const request = state.lookupRequest;
+    $('loading-text').textContent = 'カート価格をKeepaで確認中…';
+    try {
+      const { products } = await fetchProducts({ asin: p.asin }, keepaOpts());
+      product = products.find((x) => x.asin === p.asin) || p;
+    } catch (e) { /* 引き直せなくても、検索で取れた分で表示する */ }
+    if (request !== state.lookupRequest) return;   // 待っている間に戻った・次を読んだ
+  }
+  showProduct(product);
+}
+
+// 候補の比べどころ。商品名検索ではKeepaがカート価格を返さない（トークン節約のため頼んでいない）ので、
+// そのときは新品最安を出す
+function candidateStats(p) {
+  const c = p.current;
+  const price = c.buyBox ? `カート ${yen(c.buyBox)}` : (c.newPrice ? `新品 ${yen(c.newPrice)}` : '価格不明');
+  const items = [
+    price,
+    c.rank === null ? 'ランキング —' : `ランキング #${num(c.rank)}`,
+    `30日 ${p.drops30 ?? '—'}回`,
+    c.countNew === null ? '出品者 —' : `出品者 ${c.countNew}人`,
+    c.amazon === null ? 'Amazonなし' : 'Amazonあり',
+  ];
+  const box = document.createElement('div');
+  box.className = 'candidate-stats';
+  for (const text of items) {
+    const chip = document.createElement('span');
+    chip.textContent = text;
+    box.appendChild(chip);
+  }
+  return box;
 }
 
 function hasVariationsHint(product) {
@@ -552,21 +646,19 @@ function openExplorer(title, status) {
   return $('model-graph-list');
 }
 
+// Keepa公式グラフの線。Keepaの既定は「Amazon・新品・中古」だけで、カート価格(bb)と
+// 売れ筋ランキング(salesrank)は頼まないと描かれない。中古は新品の仕入れ判断に使わないので消す。
+// 名前はKeepaのグラフ画像APIと同じ（amazon / new / used / bb / salesrank）
 function graphImageUrl(asin) {
   return 'https://graph.keepa.com/pricehistory.png?' + new URLSearchParams({
-    asin, domain: 'co.jp', range: String(state.rangeDays || 90),
-    salesrank: '1', width: '600', height: '250',
+    asin, domain: 'co.jp', range: String(state.rangeDays || 365),
+    amazon: '1', new: '1', used: '0', bb: '1', salesrank: '1',
+    width: '600', height: '250',
   });
 }
 
-function graphCard({ asin, title, subtitle, product }) {
-  const card = document.createElement('article');
-  card.className = 'model-graph-card';
-  const heading = document.createElement('h4');
-  heading.textContent = title || asin;
-  const meta = document.createElement('p');
-  meta.className = 'hint';
-  meta.textContent = [asin, subtitle].filter(Boolean).join(' · ');
+// タップでKeepaの商品ページを開くグラフ画像。読めなければ壊れた画像の代わりに一言出す
+function keepaFigure(asin, title) {
   const figure = document.createElement('figure');
   figure.className = 'keepa-shot';
   const link = document.createElement('a');
@@ -585,17 +677,24 @@ function graphCard({ asin, title, subtitle, product }) {
   image.onerror = () => { image.hidden = true; unavailable.hidden = false; };
   link.append(image, unavailable);
   figure.appendChild(link);
-  card.append(heading, meta, figure);
+  return figure;
+}
+
+function graphCard({ asin, title, subtitle, product }) {
+  const card = document.createElement('article');
+  card.className = 'model-graph-card';
+  const heading = document.createElement('h4');
+  heading.textContent = title || asin;
+  const meta = document.createElement('p');
+  meta.className = 'hint';
+  meta.textContent = [asin, subtitle].filter(Boolean).join(' · ');
+  card.append(heading, meta, keepaFigure(asin, title));
   if (product) {
     const detail = document.createElement('button');
     detail.type = 'button';
     detail.className = 'pill';
     detail.textContent = 'この商品の詳細を見る';
-    detail.addEventListener('click', () => {
-      state.explorerRequest++;
-      $('candidates').hidden = true;
-      showProduct(product);
-    });
+    detail.addEventListener('click', () => selectCandidate(product));
     card.appendChild(detail);
     if (hasVariationsHint(product)) card.appendChild(variationButton(product));
   }
@@ -967,7 +1066,7 @@ function renderKeepaGraph(p) {
   const shown = () => { img.hidden = false; status.hidden = true; };
   const failed = () => {
     img.hidden = true;
-    status.textContent = 'Keepaのグラフ画像を読み込めませんでした。上の「Keepa」から開いて確認してください（下の「推移」にもグラフがあります）。';
+    status.textContent = 'Keepaのグラフ画像を読み込めませんでした。商品名の下の「Keepa」から開くか、「推移」のグラフで確認してください。';
   };
   img.onload = shown;
   img.onerror = failed;
@@ -988,20 +1087,23 @@ function drawCharts() {
   const since = state.rangeDays ? Date.now() - state.rangeDays * 86400000 : 0;
   const cut = (s) => sliceSince(s, since);
 
+  // keepa.comの3段（価格・ランキング・出品者数）と同じ中身。FBAは同じ色の破線で、元の線との関係が分かるように
   const priceSeries = [
     { key: 'buyBox', label: 'カート価格', color: seriesColor(1), points: cut(p.series.buyBox) },
     { key: 'new', label: '新品最安', color: seriesColor(2), points: cut(p.series.newPrice) },
+    { key: 'newFba', label: '新品FBA', color: seriesColor(2), dashed: true, points: cut(p.series.newFba) },
     { key: 'amazon', label: 'Amazon本体', color: seriesColor(3), points: cut(p.series.amazon) },
   ];
   state.charts.price.setSeries(priceSeries);
   // 凡例は色だけに頼らないための保険。線が1本でも出しておく
-  $('legend-price').innerHTML = priceSeries
-    .filter((s) => s.points.some((x) => x.v !== null))
-    .map((s) => `<span><i style="background:${s.color}"></i>${s.label}</span>`).join('');
+  $('legend-price').innerHTML = legendHtml(priceSeries);
 
-  state.charts.sellers.setSeries([
-    { key: 'countNew', label: '新品出品者数', color: seriesColor(1), points: cut(p.series.countNew) },
-  ]);
+  const sellerSeries = [
+    { key: 'countNew', label: '新品（合計）', color: seriesColor(1), points: cut(p.series.countNew) },
+    { key: 'countNewFba', label: 'うちFBA', color: seriesColor(1), dashed: true, points: cut(p.series.countNewFba) },
+  ];
+  state.charts.sellers.setSeries(sellerSeries);
+  $('legend-sellers').innerHTML = legendHtml(sellerSeries);
   state.charts.rank.setSeries([
     { key: 'rank', label: 'ランキング', color: seriesColor(1), points: cut(p.series.rank) },
   ]);
@@ -1009,6 +1111,17 @@ function drawCharts() {
   if (state.kaitori) renderKaitori(state.kaitori);
 
   renderDataTable(p, since);
+}
+
+// 凡例。破線の線は凡例も破線にする。この期間にデータの無い線も「（なし）」と書いて残す
+// （黙って消すと「Amazonの線が無い＝表示の不具合」に見える。本当に売っていなかったと分かるように）
+function legendHtml(series) {
+  return series.map((s) => {
+    const empty = !s.points.some((x) => x.v !== null);
+    const swatch = s.dashed ? `border-color:${s.color}` : `background:${s.color}`;
+    const label = empty ? (s.emptyLabel || `${s.label}（なし）`) : s.label;
+    return `<span class="${empty ? 'is-empty' : ''}"><i class="${s.dashed ? 'is-dashed' : ''}" style="${swatch}"></i>${label}</span>`;
+  }).join('');
 }
 
 // グラフが読めない/読みにくいときのための数値表。月ごとにまとめる

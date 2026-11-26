@@ -21,6 +21,7 @@ export const CSV = {
   RATING: 16,       // 評価（実値の10倍）
   COUNT_REVIEWS: 17,
   BUY_BOX: 18,      // カート価格（送料込み）
+  COUNT_NEW_FBA: 34,  // 新品のFBA出品者数
 };
 
 // [時刻, 価格, 送料] の3つ組で入っている系列。
@@ -157,8 +158,10 @@ export function normalizeProduct(p) {
     amazon: decodeSeries(csv, CSV.AMAZON),
     newPrice: decodeSeries(csv, CSV.NEW),
     buyBox: decodeSeries(csv, CSV.BUY_BOX),
+    newFba: decodeSeries(csv, CSV.NEW_FBA),
     rank: decodeSeries(csv, CSV.SALES),
     countNew: decodeSeries(csv, CSV.COUNT_NEW),
+    countNewFba: decodeSeries(csv, CSV.COUNT_NEW_FBA),
   };
 
   // 紹介料%はKeepaのバージョンによってフィールド名が違う。両方見る

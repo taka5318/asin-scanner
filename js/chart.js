@@ -68,13 +68,23 @@ export class TimeChart {
     // window の resize ではなく「グラフの幅が変わったとき」だけ描き直す
     if ('ResizeObserver' in window) {
       let lastW = 0;
-      new ResizeObserver((entries) => {
+      this.observer = new ResizeObserver((entries) => {
         const w = Math.round(entries[0].contentRect.width);
         if (w > 0 && w !== lastW) { lastW = w; this.draw(); }
-      }).observe(this.canvas);
+      });
+      this.observer.observe(this.canvas);
     } else {
-      window.addEventListener('resize', () => this._scheduleDraw());
+      this.onResize = () => this._scheduleDraw();
+      window.addEventListener('resize', this.onResize);
     }
+  }
+
+  // 候補一覧のように作り直すグラフは、捨てる前に見張りを外す（外さないと画面の外で描き続ける）
+  destroy() {
+    if (this.frame) cancelAnimationFrame(this.frame);
+    this.frame = 0;
+    if (this.observer) this.observer.disconnect();
+    if (this.onResize) window.removeEventListener('resize', this.onResize);
   }
 
   _clearHover() {
@@ -147,7 +157,8 @@ export class TimeChart {
     // --- 目盛り（4本の水平線。控えめに） ---
     ctx.font = '11px system-ui, -apple-system, "Segoe UI", sans-serif';
     ctx.textBaseline = 'middle';
-    const ticks = 4;
+    // 背の低いグラフ（候補一覧のランキングなど）は目盛りを上下2本にして、数字を重ねない
+    const ticks = plotH < 70 ? 1 : 4;
     for (let i = 0; i <= ticks; i++) {
       const v = b.vMin + ((b.vMax - b.vMin) * i) / ticks;
       const y = yOf(v);

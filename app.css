@@ -109,6 +109,19 @@ main {
 }
 .view { display: flex; flex-direction: column; gap: var(--gap); }
 
+/* 結果画面。スマホは1列で、列の箱(result-col)は無いものとして扱い、order で並べる。
+   判定 → 商品 → いまの状況 → Keepaのグラフ → 買取 → 手数料 → 推移 → 保存 */
+#result { display: flex; flex-direction: column; gap: var(--gap); }
+.result-col { display: contents; }
+#verdict { order: 1; }
+#card-product { order: 2; }
+#card-status { order: 3; }
+#keepa-graph-card { order: 4; }
+#kaitori-box { order: 5; }
+#card-fees { order: 6; }
+#card-charts { order: 7; }
+#result .sticky-save { order: 8; }
+
 /* ---------- 共通パーツ ---------- */
 .card {
   background: var(--surface-1);
@@ -302,8 +315,7 @@ input:focus-visible, button:focus-visible, a:focus-visible, summary:focus-visibl
 .avg-table .is-good { color: var(--good); }
 .avg-table .is-critical { color: var(--critical); }
 .avg-table + .hint { margin-bottom: 10px; }
-.stats { display: grid; grid-template-columns: repeat(2, 1fr); gap: 10px; }
-@media (min-width: 420px) { .stats { grid-template-columns: repeat(3, 1fr); } }
+.stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(140px, 1fr)); gap: 10px; }
 .stat { border: 1px solid var(--border); border-radius: 10px; padding: 9px 10px; }
 .stat-label { display: block; font-size: 11.5px; color: var(--text-muted); }
 .stat-value { display: block; font-size: 18px; font-weight: 700; margin-top: 2px; }
@@ -357,6 +369,9 @@ canvas { width: 100%; display: block; touch-action: pan-y; }
 .legend { display: flex; flex-wrap: wrap; gap: 10px; margin-bottom: 6px; font-size: 12px; color: var(--text-secondary); }
 .legend span { display: inline-flex; align-items: center; gap: 5px; }
 .legend i { width: 12px; height: 3px; border-radius: 2px; display: inline-block; }
+.legend i.is-dashed { height: 0; border-top: 2px dashed; border-radius: 0; background: none; }
+.legend .is-empty { color: var(--text-muted); }
+.legend .is-empty i { opacity: 0.35; }
 
 .tooltip {
   position: absolute;
@@ -407,18 +422,37 @@ canvas { width: 100%; display: block; touch-action: pan-y; }
 .history-open { background: none; border: none; padding: 0; font: inherit; text-align: left; cursor: pointer; color: inherit; flex: 1; min-width: 0; display: flex; gap: 10px; align-items: center; }
 
 /* ---------- 候補・読み込み ---------- */
-.candidate-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 8px; }
-.candidate-list .candidate-select {
-  width: 100%; display: flex; gap: 10px; align-items: center; text-align: left;
+.candidate-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 10px; }
+/* 候補1件ずつの枠。幅が足りれば「商品名と数字」の横にKeepaのグラフを並べる */
+.candidate {
   background: var(--plane); border: 1px solid var(--border); border-radius: 10px;
-  padding: 9px 10px; font: inherit; color: inherit; cursor: pointer;
+  padding: 9px 10px; container-type: inline-size; min-width: 0;
 }
-.candidate-list img { width: 44px; height: 44px; object-fit: contain; background: #fff; border-radius: 6px; flex: none; }
-.candidate-actions { display: flex; flex-wrap: wrap; gap: 6px; margin: 6px 0 2px; }
+.candidate-body { display: grid; gap: 8px; }
+@container (min-width: 560px) {
+  .candidate-body { grid-template-columns: minmax(0, 1fr) minmax(0, 1.3fr); align-items: start; gap: 14px; }
+}
+.candidate .candidate-select {
+  width: 100%; display: flex; gap: 10px; align-items: center; text-align: left;
+  background: none; border: none; padding: 0; font: inherit; color: inherit; cursor: pointer;
+}
+.candidate-select img { width: 44px; height: 44px; object-fit: contain; background: #fff; border-radius: 6px; flex: none; }
+.candidate-select strong { overflow-wrap: anywhere; }
+.candidate-stats { display: flex; flex-wrap: wrap; gap: 4px; margin: 8px 0 0; font-size: 12px; }
+.candidate-stats span {
+  border: 1px solid var(--border); background: var(--surface-1); border-radius: 999px;
+  padding: 1px 8px; color: var(--text-secondary); font-variant-numeric: tabular-nums; white-space: nowrap;
+}
+.candidate-charts { min-width: 0; }
+.candidate-charts .legend { margin-bottom: 2px; font-size: 11.5px; gap: 8px; }
+.candidate-charts canvas + canvas { margin-top: 2px; }
+.keepa-open { display: inline-block; margin-top: 4px; font-size: 12px; color: var(--series-1); }
+.candidate-actions { display: flex; flex-wrap: wrap; gap: 6px; margin: 8px 0 2px; }
 .candidate-actions .pill { color: var(--series-1); border-color: var(--series-1); }
 .model-explorer { margin-top: 16px; padding-top: 14px; border-top: 1px solid var(--border); scroll-margin-top: 64px; }
 .model-explorer h3 { font-size: 15px; margin: 0; }
-.model-graph-card { padding: 12px 0; border-bottom: 1px solid var(--border); }
+#model-graph-list { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 420px), 1fr)); gap: 0 18px; }
+.model-graph-card { padding: 12px 0; border-bottom: 1px solid var(--border); min-width: 0; }
 .model-graph-card h4 { margin: 0; font-size: 14px; overflow-wrap: anywhere; }
 .model-graph-card .hint { margin: 2px 0 8px; }
 .model-graph-card .keepa-shot { margin: 8px 0; }
@@ -447,21 +481,37 @@ canvas { width: 100%; display: block; touch-action: pan-y; }
 
 /* ---------- パソコンの広い画面 ---------- */
 @media (min-width: 900px) {
-  main { max-width: 1100px; }
-  /* スキャン画面と設定は縦長のままの方が読みやすいので広げない */
+  /* 画面の広さを使う。スキャン画面と設定は縦長のままの方が読みやすいので広げない */
+  main { max-width: 1400px; }
   #view-scan, #view-settings { max-width: 560px; width: 100%; margin: 0 auto; }
 
+  /* 左列: 商品・いまの状況・買取・保存、右列: 推移（ランキング・カート・Amazonのグラフ）。
+     その下に Keepa公式の画像と手数料を横に並べる。列ごとに縦に積むので、片方が長くても隙間ができない */
   #result {
     display: grid;
-    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    grid-template-areas: "verdict verdict" "a b" "c c";
     gap: var(--gap);
-    align-items: start;
   }
-  #verdict { grid-column: 1 / -1; }
-  /* グラフは右列にまとめて縦に伸ばす。左列に商品情報〜利益計算が並ぶ */
-  #card-charts { grid-column: 2; grid-row: 2 / span 4; }
+  #verdict { grid-area: verdict; }
+  .result-col { display: flex; flex-direction: column; gap: var(--gap); min-width: 0; }
+  .col-a { grid-area: a; }
+  .col-b { grid-area: b; }
+  .col-c { grid-area: c; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); align-items: start; }
+  /* 推移が横に広いときは、価格・出品者数・ランキングのグラフを横に並べる */
+  .chart-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(320px, 1fr)); gap: 0 18px; }
   .product-img { width: 96px; height: 96px; }
-  .stats { grid-template-columns: repeat(3, 1fr); }
+}
+
+/* さらに広い画面は3列。商品名の横に推移のグラフ、その横にKeepa公式の画像と手数料が並ぶ */
+@media (min-width: 1400px) {
+  main { max-width: 1800px; }
+  #result {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    grid-template-areas: "verdict verdict verdict" "a b c";
+  }
+  .col-c { display: flex; align-items: stretch; }
+  .candidate-list { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }
 
 /* 設定画面: Keepaキーの取り込み状況 */
