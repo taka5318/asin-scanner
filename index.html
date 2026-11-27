@@ -133,6 +133,20 @@
           <span class="verdict-label" id="verdict-label"></span>
         </div>
         <ul class="reasons" id="reasons"></ul>
+        <!-- 判定を決める一番の入力。手数料の欄まで下りなくても入れられるよう、判定のすぐ下に置く -->
+        <div class="cost-quick">
+          <label class="cost-field">
+            <span>仕入値（実質）</span>
+            <input type="number" id="in-cost" inputmode="numeric" min="0" step="1" enterkeyhint="done">
+            <span class="cost-unit">円</span>
+          </label>
+          <p class="cost-result" id="cost-result" hidden>
+            <span class="cost-main">粗利 <strong id="bd-profit">—</strong></span>
+            <span>利益率 <strong id="bd-margin">—</strong></span>
+            <span>ROI <strong id="bd-roi">—</strong></span>
+          </p>
+          <p class="cost-limit" id="cost-limit"></p>
+        </div>
       </div>
 
       <!-- スマホは1列（並び順は app.css の order）。パソコンは列ごとに縦に積む。
@@ -211,10 +225,6 @@
               <input type="number" id="in-price" inputmode="numeric" min="0" step="1">
             </label>
             <label class="field">
-              <span>仕入値（実質）</span>
-              <input type="number" id="in-cost" inputmode="numeric" min="0" step="1" placeholder="0">
-            </label>
-            <label class="field">
               <span>紹介料 %</span>
               <input type="number" id="in-referral" inputmode="decimal" min="0" max="99" step="0.01">
             </label>
@@ -240,20 +250,10 @@
               <tr><th>FBA配送代行手数料</th><td id="bd-fba">—</td></tr>
               <tr><th>その他費用</th><td id="bd-other">—</td></tr>
               <tr class="row-strong"><th>手残り（仕入前）</th><td id="bd-net">—</td></tr>
-              <tr><th>仕入値</th><td id="bd-cost">—</td></tr>
+              <tr><th>仕入値<small>（判定の下で入力）</small></th><td id="bd-cost">—</td></tr>
+              <tr class="row-strong"><th>粗利</th><td id="bd-gross">—</td></tr>
             </tbody>
           </table>
-
-          <div class="profit-row">
-            <div class="profit-main">
-              <span class="profit-label">粗利</span>
-              <strong class="profit-value" id="bd-profit">—</strong>
-            </div>
-            <div class="profit-sub">
-              <span>利益率 <strong id="bd-margin">—</strong></span>
-              <span>ROI <strong id="bd-roi">—</strong></span>
-            </div>
-          </div>
           <p class="hint">保管料・返送料・広告費は含みません。必要なら「その他費用」に入れてください。</p>
         </div>
       </div>

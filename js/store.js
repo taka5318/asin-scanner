@@ -74,12 +74,6 @@ export function addHistory(entry) {
   return capped;
 }
 
-export function removeHistory(asin) {
-  const list = loadHistory().filter((x) => x.asin !== asin);
-  try { localStorage.setItem(HISTORY_KEY, JSON.stringify(list)); } catch (e) { /* noop */ }
-  return list;
-}
-
 export function clearHistory() {
   try { localStorage.removeItem(HISTORY_KEY); } catch (e) { /* noop */ }
   return [];

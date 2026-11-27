@@ -1,7 +1,7 @@
 /* =====================================================================
    ASINスキャナ
    配色は data-viz の検証済みパレット（明/暗の両方で検証を通したもの）。
-   グラフ側はここで定義したCSS変数を読むので、色の変更はこのファイルだけで済む。
+   グラフ側もここで定義したCSS変数（--c-*）を描くたびに読むので、色の変更はこのファイルだけで済む。
    ===================================================================== */
 
 :root {
@@ -15,10 +15,7 @@
   --axis: #c3c2b7;
   --border: rgba(11, 11, 11, 0.10);
 
-  --series-1: #2a78d6;   /* カート価格 */
-  --series-2: #eb6834;   /* 新品最安 */
-  --series-3: #1baf7a;   /* Amazon本体 */
-  --series-4: #7a4dcc;
+  --accent: #2a78d6;     /* ボタン・リンク・選択中の色 */
 
   /* グラフの線の色。意味ごとに固定し、どのグラフでも同じ色にする（カート＝青、新品＝赤紫…）。
      価格のグラフは4本が同時に重なるので、4色どうしを色覚の違いも含めて検証済み
@@ -55,10 +52,7 @@
   --axis: #383835;
   --border: rgba(255, 255, 255, 0.10);
 
-  --series-1: #3987e5;
-  --series-2: #d95926;
-  --series-3: #199e70;
-  --series-4: #a47bea;
+  --accent: #3987e5;
 
   --c-cart: #338ced;
   --c-new: #f0607a;
@@ -105,20 +99,10 @@ body {
 .brand { display: flex; align-items: baseline; gap: 8px; }
 .topbar-actions { display: flex; gap: 6px; flex: none; }
 #btn-theme[aria-pressed="true"] { background: var(--text-primary); color: var(--surface-1); }
-.brand-mark { color: var(--series-1); letter-spacing: -1px; font-size: 14px; }
+.brand-mark { color: var(--accent); letter-spacing: -1px; font-size: 14px; }
 .brand-name { font-weight: 700; font-size: 16px; }
 /* 「更新したつもりで古いまま」を一目で気づけるよう、版数は常に出す */
 .brand-ver { font-size: 12px; color: var(--text-muted); font-variant-numeric: tabular-nums; }
-
-.icon-btn {
-  border: 1px solid var(--border);
-  background: var(--surface-1);
-  color: var(--text-secondary);
-  border-radius: 10px;
-  width: 38px; height: 38px;
-  font-size: 18px;
-  cursor: pointer;
-}
 
 main {
   max-width: 560px;
@@ -163,16 +147,18 @@ main {
   text-align: center;
 }
 .btn-big { width: 100%; padding: 15px 16px; font-size: 16px; }
-.btn-primary { background: var(--series-1); color: #fff; }
+.btn-primary { background: var(--accent); color: #fff; }
 .btn-ghost { background: var(--surface-1); color: var(--text-primary); border-color: var(--border); }
 .btn:active { transform: translateY(1px); }
 
 .pill {
+  display: inline-flex; align-items: center; justify-content: center;
+  min-height: 36px;
   border: 1px solid var(--border);
   background: var(--surface-1);
   color: var(--text-secondary);
   border-radius: 999px;
-  padding: 5px 12px;
+  padding: 4px 14px;
   font: inherit;
   font-size: 13px;
   cursor: pointer;
@@ -181,9 +167,10 @@ main {
 .back-link {
   align-self: flex-start;
   background: none; border: none;
-  color: var(--series-1);
+  color: var(--accent);
   font: inherit;
-  padding: 4px 0;
+  min-height: 40px;
+  padding: 8px 12px 8px 0;
   cursor: pointer;
 }
 
@@ -270,6 +257,7 @@ main {
 
 input[type="text"], input[type="number"], input[type="url"], input[type="password"], select {
   font: inherit;
+  font-size: 16px;
   padding: 11px 12px;
   border: 1px solid var(--border);
   border-radius: 10px;
@@ -277,8 +265,10 @@ input[type="text"], input[type="number"], input[type="url"], input[type="passwor
   color: var(--text-primary);
   width: 100%;
 }
+input[type="number"] { -moz-appearance: textfield; appearance: textfield; }
+input[type="number"]::-webkit-inner-spin-button, input[type="number"]::-webkit-outer-spin-button { -webkit-appearance: none; margin: 0; }
 input:focus-visible, button:focus-visible, a:focus-visible, summary:focus-visible {
-  outline: 2px solid var(--series-1);
+  outline: 2px solid var(--accent);
   outline-offset: 2px;
 }
 
@@ -308,6 +298,24 @@ input:focus-visible, button:focus-visible, a:focus-visible, summary:focus-visibl
 .reasons li.r-critical::before { content: "✕"; color: var(--critical); font-weight: 700; }
 .reasons li.r-info::before { content: "…"; color: var(--text-muted); }
 
+/* 判定のすぐ下の仕入値。入れると、判定・粗利・利益率・ROIがその場で変わる */
+.cost-quick {
+  margin-top: 12px; padding-top: 12px; border-top: 1px solid var(--border);
+  display: flex; flex-wrap: wrap; align-items: center; gap: 8px 18px;
+}
+.cost-field { display: flex; align-items: center; gap: 8px; font-size: 13px; font-weight: 600; color: var(--text-secondary); }
+.cost-unit { font-weight: 400; }
+.cost-field input {
+  width: 8.5em; padding: 8px 10px; background: var(--surface-1);
+  font-size: 20px; font-weight: 700; text-align: right; font-variant-numeric: tabular-nums;
+}
+.cost-result { margin: 0; display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 14px; font-size: 13px; color: var(--text-secondary); }
+.cost-result strong { font-size: 15px; color: var(--text-primary); font-variant-numeric: tabular-nums; }
+.cost-result .cost-main strong { font-size: 22px; }
+.cost-result .is-good { color: var(--good); }
+.cost-result .is-critical { color: var(--critical); }
+.cost-limit { flex-basis: 100%; margin: 0; font-size: 12.5px; color: var(--text-secondary); }
+
 /* ---------- 商品 ---------- */
 .product { display: flex; gap: 12px; align-items: flex-start; }
 .product-img {
@@ -320,8 +328,13 @@ input:focus-visible, button:focus-visible, a:focus-visible, summary:focus-visibl
   margin: 6px 0 0; font-size: 12.5px; color: var(--text-muted);
   display: flex; flex-wrap: wrap; gap: 4px 10px;
 }
-.product-links { margin: 8px 0 0; display: flex; flex-wrap: wrap; gap: 12px; font-size: 13px; }
-.product-links a { color: var(--series-1); }
+.product-links { margin: 10px 0 0; display: flex; flex-wrap: wrap; gap: 6px; font-size: 13px; }
+/* 店頭で押すリンク（Amazon・Keepa・セラセン・プライスター）。文字だけだと的が小さいので枠付きにする */
+.product-links a {
+  display: inline-flex; align-items: center; min-height: 34px; padding: 0 12px;
+  border: 1px solid var(--border); border-radius: 999px;
+  color: var(--accent); text-decoration: none; background: var(--surface-1);
+}
 
 /* ---------- 指標 ---------- */
 /* 出品規制と、Keepaの現在値・7/30/90日平均の表 */
@@ -342,14 +355,14 @@ input:focus-visible, button:focus-visible, a:focus-visible, summary:focus-visibl
 .stat-value { display: block; font-size: 18px; font-weight: 700; margin-top: 2px; }
 .stat-note { display: block; font-size: 11.5px; color: var(--text-muted); }
 .stat-value.is-good { color: var(--good); }
-.stat-value.is-warning { color: var(--text-primary); }
 .stat-value.is-critical { color: var(--critical); }
 
 /* ---------- 入力と内訳 ---------- */
 .inputs { display: grid; grid-template-columns: repeat(2, 1fr); gap: 10px; }
 .field { display: flex; flex-direction: column; gap: 4px; font-size: 12.5px; color: var(--text-secondary); }
-.field-check { flex-direction: row; align-items: center; gap: 8px; grid-column: 1 / -1; }
-.field-check input { width: auto; }
+.field-check { display: flex; flex-direction: row; align-items: center; gap: 8px; grid-column: 1 / -1; }
+.field-check input { width: 18px; height: 18px; margin: 0; flex: none; accent-color: var(--accent); }
+#form-settings .field-check { margin-bottom: 12px; font-size: 14px; }
 
 .breakdown { width: 100%; border-collapse: collapse; margin-top: 12px; font-size: 14px; }
 .breakdown th, .breakdown td { padding: 7px 0; text-align: left; font-weight: 400; }
@@ -357,28 +370,19 @@ input:focus-visible, button:focus-visible, a:focus-visible, summary:focus-visibl
 .breakdown th { color: var(--text-secondary); }
 .breakdown tr + tr { border-top: 1px solid var(--grid); }
 .breakdown .row-strong th, .breakdown .row-strong td { font-weight: 700; }
-
-.profit-row {
-  margin-top: 12px; padding-top: 12px;
-  border-top: 2px solid var(--grid);
-  display: flex; align-items: baseline; justify-content: space-between; flex-wrap: wrap; gap: 8px;
-}
-.profit-label { font-size: 13px; color: var(--text-secondary); margin-right: 8px; }
-.profit-value { font-size: 28px; font-variant-numeric: tabular-nums; }
-.profit-value.is-good { color: var(--good); }
-.profit-value.is-critical { color: var(--critical); }
-.profit-sub { display: flex; gap: 14px; font-size: 13px; color: var(--text-secondary); }
-.profit-sub strong { font-variant-numeric: tabular-nums; }
+.breakdown th small { font-size: 11px; color: var(--text-muted); font-weight: 400; margin-left: 4px; }
+.breakdown td.is-good { color: var(--good); }
+.breakdown td.is-critical { color: var(--critical); }
 
 /* ---------- グラフ ---------- */
 .range-tabs { display: flex; gap: 4px; }
 .range-tabs button {
   border: 1px solid var(--border); background: var(--surface-1);
   color: var(--text-secondary); border-radius: 8px;
-  padding: 5px 9px; font: inherit; font-size: 12.5px; cursor: pointer;
+  min-height: 36px; padding: 4px 10px; font: inherit; font-size: 12.5px; cursor: pointer;
 }
 .range-tabs button[aria-pressed="true"] {
-  background: var(--series-1); color: #fff; border-color: var(--series-1);
+  background: var(--accent); color: #fff; border-color: var(--accent);
 }
 
 .chart-figure { margin: 0 0 16px; }
@@ -415,7 +419,7 @@ canvas { width: 100%; display: block; touch-action: pan-y; }
 .tooltip .tt-key i { width: 10px; height: 3px; border-radius: 2px; display: inline-block; }
 .tooltip .tt-val { text-align: right; font-variant-numeric: tabular-nums; }
 
-.table-view summary { cursor: pointer; font-size: 13px; color: var(--series-1); }
+.table-view summary { cursor: pointer; font-size: 13px; color: var(--accent); padding: 8px 0; }
 .table-scroll { overflow-x: auto; margin-top: 8px; }
 .data-table { width: 100%; border-collapse: collapse; font-size: 13px; }
 .data-table th, .data-table td { padding: 6px 10px; text-align: right; white-space: nowrap; border-bottom: 1px solid var(--grid); }
@@ -433,10 +437,10 @@ canvas { width: 100%; display: block; touch-action: pan-y; }
 .history-item img { width: 40px; height: 40px; object-fit: contain; flex: none; background: #fff; border-radius: 6px; }
 .history-main { flex: 1; min-width: 0; }
 .history-title {
-  font-size: 13px; margin: 0;
+  display: block; font-size: 13px;
   overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
 }
-.history-sub { font-size: 11.5px; color: var(--text-muted); margin: 2px 0 0; }
+.history-sub { display: block; font-size: 11.5px; color: var(--text-muted); margin-top: 2px; }
 .history-badge { font-size: 11.5px; font-weight: 700; padding: 2px 8px; border-radius: 999px; flex: none; }
 .badge-good { background: var(--good-wash); color: var(--good); }
 .badge-warning { background: var(--warning-wash); color: var(--text-primary); }
@@ -478,7 +482,7 @@ canvas { width: 100%; display: block; touch-action: pan-y; }
 .candidate-charts { min-width: 0; }
 .candidate-charts .legend { margin-bottom: 2px; font-size: 11.5px; gap: 8px; }
 .candidate-charts canvas + canvas { margin-top: 2px; }
-.keepa-open { display: inline-block; margin-top: 4px; font-size: 12px; color: var(--series-1); }
+.keepa-open { display: inline-block; margin-top: 2px; padding: 6px 0; font-size: 12.5px; color: var(--accent); }
 .seller-chart { margin-top: 6px; }
 .seller-chart .legend { margin-bottom: 2px; font-size: 11.5px; gap: 8px; }
 
@@ -500,7 +504,7 @@ canvas { width: 100%; display: block; touch-action: pan-y; }
 .variant-data { margin-top: 4px; }
 .variant-actions { margin-top: 4px; }
 .candidate-actions { display: flex; flex-wrap: wrap; gap: 6px; margin: 8px 0 2px; }
-.candidate-actions .pill { color: var(--series-1); border-color: var(--series-1); }
+.candidate-actions .pill { color: var(--accent); border-color: var(--accent); }
 .model-explorer { margin-top: 16px; padding-top: 14px; border-top: 1px solid var(--border); scroll-margin-top: 64px; }
 .model-explorer h3 { font-size: 15px; margin: 0; }
 #model-graph-list { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 420px), 1fr)); gap: 0 18px; }
@@ -508,13 +512,13 @@ canvas { width: 100%; display: block; touch-action: pan-y; }
 .model-graph-card h4 { margin: 0; font-size: 14px; overflow-wrap: anywhere; }
 .model-graph-card .hint { margin: 2px 0 8px; }
 .model-graph-card .keepa-shot { margin: 8px 0; }
-.model-graph-card .pill { margin: 4px 6px 2px 0; color: var(--series-1); }
+.model-graph-card .pill { margin: 4px 6px 2px 0; color: var(--accent); }
 .model-explorer .btn-more { margin-top: 12px; }
 
 .loading { display: flex; align-items: center; gap: 10px; padding: 16px; color: var(--text-secondary); }
 .spinner {
   width: 18px; height: 18px; border-radius: 50%;
-  border: 2px solid var(--grid); border-top-color: var(--series-1);
+  border: 2px solid var(--grid); border-top-color: var(--accent);
   animation: spin 0.8s linear infinite; flex: none;
 }
 @keyframes spin { to { transform: rotate(360deg); } }
@@ -583,5 +587,5 @@ canvas { width: 100%; display: block; touch-action: pan-y; }
 }
 .key-status.is-ok { border-color: var(--good); }
 .key-status.is-warn { border-color: var(--warning); }
-.key-manual summary { font-size: 12.5px; color: var(--series-1); cursor: pointer; }
+.key-manual summary { font-size: 12.5px; color: var(--accent); cursor: pointer; padding: 6px 0; }
 .key-manual input { margin-top: 6px; }

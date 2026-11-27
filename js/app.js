@@ -9,15 +9,51 @@ import { extractModelNumber, matchesModel, variationEntries } from './model.js';
 import * as store from './store.js';
 
 // 直したらここを上げる。ヘッダーに出るので「更新したつもりで古いまま」に気づける
-export const APP_VERSION = '1.10.1';
+export const APP_VERSION = '1.11.0';
 
 const ASIN_RE = /^(B[0-9A-Z]{9}|\d{9}[\dX])$/i;
+const KAITORI_JAN = /^\d{8}$|^\d{13}$/;
+const DAY_MS = 86400000;
 
 const $ = (id) => document.getElementById(id);
 const yen = (v) => (v === null || v === undefined || !Number.isFinite(v) ? '—' : '¥' + Math.round(v).toLocaleString('ja-JP'));
 const num = (v) => (v === null || v === undefined ? '—' : Number(v).toLocaleString('ja-JP'));
+const errorText = (e) => String((e && e.message) || e);
 const normalizeScannerText = (value) => String(value || '').normalize('NFKC').toUpperCase().replace(/[^A-Z0-9]/g, '');
 const isScannableCode = (value) => ASIN_RE.test(value) || (/^\d{8,14}$/.test(value) && isValidGtin(value));
+const keepaProductUrl = (asin) => 'https://keepa.com/#!product/5-' + encodeURIComponent(asin);
+// 表示期間（30日・90日…）の左端。全期間は 0
+const rangeStart = () => (state.rangeDays ? Date.now() - state.rangeDays * DAY_MS : 0);
+
+// グラフの目盛り・吹き出しの数字の書き方
+const FMT = {
+  yen: (v) => '¥' + Math.round(v).toLocaleString('ja-JP'),
+  rank: (v) => '#' + Math.round(v).toLocaleString('ja-JP'),
+  people: (v) => Math.round(v) + '人',
+};
+
+/**
+ * 要素を組み立てる。h('a', { class: 'x', href, onclick }, '文字', 子要素…)
+ * 文字の子は textContent として入る（innerHTML を使わないので、商品名に < や " が入っていても崩れない）。
+ * null・undefined・false・'' の子は飛ばすので、条件付きの部品は `cond && h(...)` / `cond ? h(...) : null` で書ける
+ */
+function h(tag, props, ...children) {
+  const node = document.createElement(tag);
+  for (const [key, value] of Object.entries(props || {})) {
+    if (value === null || value === undefined || value === false) continue;
+    if (key === 'class') node.className = value;
+    else if (key === 'dataset') Object.assign(node.dataset, value);
+    else if (key.startsWith('on')) node.addEventListener(key.slice(2), value);
+    else if (key in node) node[key] = value;
+    else node.setAttribute(key, value);
+  }
+  node.append(...children.flat().filter((c) => c !== null && c !== undefined && c !== false && c !== ''));
+  return node;
+}
+
+// 新しいタブで開く外部リンク（Keepa・Amazonなど）
+const externalLink = (href, text, className) =>
+  h('a', { href, class: className, target: '_blank', rel: 'noopener noreferrer' }, text);
 
 let readerBuffer = '';
 let readerLastKeyAt = 0;
@@ -48,7 +84,19 @@ const state = {
   productRequest: 0,
   candidateCharts: [],   // 候補一覧の小さいグラフ。一覧を作り直すときに片付ける
   explorerCharts: [],    // 型番検索・バリエーションの小さいグラフ。開き直すときに片付ける
+  foundBy: null,         // 商品名から探し直したときの手がかり（JANと一致する保証が無いことを出し続ける）
+  verdict: null,         // 今の判定と利益（履歴に保存するときに使う）
+  profit: null,
+  gasHasKeepaKey: null,  // GASにKeepaキーが登録済みか（null = まだ訊いていない）
+  gasVersion: '',
+  gasError: '',
 };
+
+// 捨てるグラフの見張りを外して、空の入れ物を返す
+function destroyCharts(list) {
+  list.forEach((chart) => chart.destroy());
+  return [];
+}
 
 // 引いたことのある商品。バリエーション一覧を開き直しても、同じASINでトークンを使わない
 const productCache = new Map();
@@ -73,8 +121,6 @@ function takePrefetched(kind, key, start) {
   return hit && hit.key === key ? hit.promise : start();
 }
 
-const KAITORI_JAN = /^\d{8}$|^\d{13}$/;
-
 /* =============================== 起動 =============================== */
 
 function init() {
@@ -94,19 +140,8 @@ function init() {
   buildCharts();
   bindScanView();
   bindResultView();
+  bindCandidateDensity();
   bindSettingsView();
-  const density = $('candidate-density');
-  const applyDensity = () => {
-    const compact = state.settings.compactCandidates === true;
-    $('candidate-list').classList.toggle('is-compact', compact);
-    density.setAttribute('aria-pressed', String(compact));
-  };
-  applyDensity();
-  density.addEventListener('click', () => {
-    state.settings.compactCandidates = !state.settings.compactCandidates;
-    store.saveSettings(state.settings);
-    applyDensity();
-  });
   renderHistory();
   checkSetup();
   syncFromGas();
@@ -152,7 +187,7 @@ async function syncFromGas() {
     state.gasError = '';
   } catch (e) {
     if (state.settings.gasUrl !== url) return;
-    state.gasError = String(e.message || e);
+    state.gasError = errorText(e);
   }
   checkSetup();
   updateKeepaKeyStatus();
@@ -191,7 +226,7 @@ function checkSetup() {
   // 登録なしと分かったときだけ言う。まだ訊いていない(null)ときは黙る
   if (!effectiveKeepaKey() && state.gasHasKeepaKey === false) {
     box.hidden = false;
-    box.innerHTML = 'GASにKeepaのAPIキーが登録されていません。'
+    box.textContent = 'GASにKeepaのAPIキーが登録されていません。'
       + '仕入れSKUキャプチャの⚙でKeepaキーを保存すると、ここでも使えるようになります。';
     return;
   }
@@ -234,7 +269,7 @@ function bindScanView() {
       lookup({ code });
     } catch (e) {
       showView('result');
-      showError(String(e.message || e));
+      showError(errorText(e));
     }
   });
 
@@ -367,7 +402,7 @@ async function startCamera() {
   } catch (e) {
     $('scanner-frame').hidden = true;
     state.cameraWasOn = false;
-    const msg = String(e.message || e);
+    const msg = errorText(e);
     $('setup-warning').hidden = false;
     $('setup-warning').textContent = 'カメラを開けませんでした: ' + msg
       + '（「写真を撮って読む」か、JAN直接入力なら使えます）';
@@ -405,12 +440,8 @@ async function lookup(query) {
   showView('result');
   const request = ++state.lookupRequest;
   state.explorerRequest++;
-  $('error-box').hidden = true;
-  $('fallback-note').hidden = true;
-  $('candidates').hidden = true;
-  $('result').hidden = true;
-  $('loading').hidden = false;
-  $('loading-text').textContent = 'Keepaに問い合わせ中…';
+  for (const id of ['error-box', 'fallback-note', 'candidates', 'result']) $(id).hidden = true;
+  setLoading('Keepaに問い合わせ中…');
 
   // 履歴から開き直すときはASINで引くが、買取照会のためにJANは持ち越す
   const jan = query.code || query.jan || '';
@@ -430,20 +461,18 @@ async function lookup(query) {
     if (products.length === 0) {
       // JANがKeepaに無い商品は珍しくないので、商品名から探し直す
       if (query.code) return await lookupByName(query.code, request);
-      $('loading').hidden = true;
       showError(`${query.asin} の情報を取得できませんでした。`);
       return;
     }
     if (products.length > 1) {
-      $('loading').hidden = true;
+      setLoading('');
       showCandidates(products);
       return;
     }
     await showProduct(products[0]);
   } catch (e) {
     if (request !== state.lookupRequest) return;
-    $('loading').hidden = true;
-    showError(String(e.message || e));
+    showError(errorText(e));
   }
 }
 
@@ -457,13 +486,12 @@ async function lookup(query) {
 async function lookupByName(code, request) {
   let found;
   try {
-    $('loading-text').textContent = 'Keepaに無い商品。商品名を調べています…';
+    setLoading('Keepaに無い商品。商品名を調べています…');
     found = await fetchJanName(code, state.settings.gasUrl);
   } catch (e) {
     if (request !== state.lookupRequest) return;
-    $('loading').hidden = true;
     showError(`JAN ${code} はKeepaに登録がありませんでした。`
-      + `商品名からの検索もできません（${String(e.message || e)}）`);
+      + `商品名からの検索もできません（${errorText(e)}）`);
     return;
   }
   if (request !== state.lookupRequest) return;
@@ -471,13 +499,11 @@ async function lookupByName(code, request) {
   try {
     // AmazonカタログがASINを返したときは推測ではないので、候補に並べず直行する
     const byAsin = !!found.asin;
-    $('loading-text').textContent = byAsin
-      ? `${found.asin} をKeepaで確認中…`
-      : `「${found.term}」でKeepaを検索中…`;
+    setLoading(byAsin ? `${found.asin} をKeepaで確認中…` : `「${found.term}」でKeepaを検索中…`);
     const { products } = await fetchProducts(
       byAsin ? { asin: found.asin } : { term: found.term }, keepaOpts());
     if (request !== state.lookupRequest) return;
-    $('loading').hidden = true;
+    setLoading('');
     if (products.length === 0) {
       showError(byAsin
         ? `JAN ${code} は${found.source}で ${found.asin} と分かりましたが、`
@@ -495,91 +521,54 @@ async function lookupByName(code, request) {
     showCandidates(products.slice(0, 12), found);
   } catch (e) {
     if (request !== state.lookupRequest) return;
-    $('loading').hidden = true;
-    showError(String(e.message || e));
+    showError(errorText(e));
   }
 }
 
 function showCandidates(products, found) {
   state.explorerRequest++;
   rememberProducts(products);
-  state.candidateCharts.forEach((chart) => chart.destroy());
-  state.candidateCharts = [];
-  state.explorerCharts.forEach((chart) => chart.destroy());
-  state.explorerCharts = [];
-  $('model-explorer').hidden = true;
-  $('model-graph-list').replaceChildren();
-  $('model-explorer').querySelectorAll('.btn-more').forEach((button) => button.remove());
+  state.candidateCharts = destroyCharts(state.candidateCharts);
+  closeExplorer();
   if (found) {
-    $('candidates-title').textContent = '商品名から探した候補';
+    $('candidates-title').textContent = `商品名から探した候補（${products.length}件）`;
     $('candidates-hint').textContent = `JAN ${state.jan} はKeepaに登録がありませんでした。`
       + `${found.source}で調べた「${found.name || found.term}」を`
       + `「${found.term}」として検索した結果です。`
       + 'JANが一致する保証はないので、現物と見比べてから選んでください。';
   } else {
-    $('candidates-title').textContent = '候補が複数あります';
+    $('candidates-title').textContent = `候補が複数あります（${products.length}件）`;
     $('candidates-hint').textContent = 'このJANに複数のASINが紐づいています。出品するものを選んでください。';
   }
-  const ul = $('candidate-list');
-  $('candidates-title').textContent += `（${products.length}件）`;
-  ul.innerHTML = '';
-  for (const p of products) {
-    // 候補1件 = 左に商品名と数字、右にKeepaのグラフ（狭い画面では縦に並ぶ）
-    const li = document.createElement('li');
-    li.className = 'candidate';
-    const body = document.createElement('div');
-    body.className = 'candidate-body';
-    const info = document.createElement('div');
-    info.className = 'candidate-info';
-    const btn = document.createElement('button');
-    btn.type = 'button';
-    btn.className = 'candidate-select';
-    if (p.image) {
-      const img = document.createElement('img');
-      img.src = p.image;
-      img.alt = '';
-      btn.appendChild(img);
-    }
-    const content = document.createElement('span');
-    const title = document.createElement('strong');
-    title.textContent = p.title || p.asin;
-    const meta = document.createElement('small');
-    meta.className = 'mono';
-    meta.textContent = p.asin;
-    content.append(title, document.createElement('br'), meta);
-    btn.appendChild(content);
-    btn.addEventListener('click', () => selectCandidate(p));
-    info.append(btn, candidateStats(p), moneyRow(p), compactTable(p));
-    const model = found ? extractModelNumber(p, found.name) : '';
-    const hasVariants = hasVariationsHint(p);
-    if (model || hasVariants) {
-      const actions = document.createElement('div');
-      actions.className = 'candidate-actions';
-      if (model) {
-        const modelBtn = document.createElement('button');
-        modelBtn.type = 'button';
-        modelBtn.className = 'pill model-search';
-        modelBtn.textContent = `型番 ${model} でKeepa再検索`;
-        modelBtn.addEventListener('click', () => searchByModel(model, p));
-        actions.appendChild(modelBtn);
-      }
-      if (hasVariants) {
-        actions.appendChild(variationButton(p));
-      }
-      info.appendChild(actions);
-    }
-    body.append(info, candidateCharts(p));
-    li.appendChild(body);
-    ul.appendChild(li);
-  }
+  $('candidate-list').replaceChildren(...products.map((p) => candidateItem(p, found)));
   $('candidates').hidden = false;
 }
+
+// 候補1件 = 左に商品名と数字、右にKeepaのグラフ（狭い画面では縦に並ぶ）
+function candidateItem(p, found) {
+  const model = found ? extractModelNumber(p, found.name) : '';
+  const actions = [
+    model && h('button', { type: 'button', class: 'pill model-search', onclick: () => searchByModel(model, p) },
+      `型番 ${model} でKeepa再検索`),
+    hasVariationsHint(p) && variationButton(p),
+  ].filter(Boolean);
+  const select = h('button', { type: 'button', class: 'candidate-select', onclick: () => selectCandidate(p) },
+    p.image && h('img', { src: p.image, alt: '' }),
+    h('span', {}, h('strong', {}, p.title || p.asin), h('br'), h('small', { class: 'mono' }, p.asin)));
+  const info = h('div', { class: 'candidate-info' },
+    select, candidateStats(p), moneyRow(p), compactTable(p),
+    actions.length ? h('div', { class: 'candidate-actions' }, actions) : null);
+  return h('li', { class: 'candidate' }, h('div', { class: 'candidate-body' }, info, candidateCharts(p)));
+}
+
+// 小さいグラフ用の canvas。高さは TimeChart が固定する
+const chartCanvas = (height, label) => h('canvas', { height, 'aria-label': label });
 
 // 候補の右側に、keepa.comと同じく「価格（カート・新品・Amazon）」と「ランキング」を小さく描く。
 // 検索で取れたKeepaの数字から描くので、トークンは使わない。
 // 見えない間は描かず、一覧が表示されて幅が付いたときに描く（TimeChartの決まり）
 function candidateCharts(p) {
-  const since = state.rangeDays ? Date.now() - state.rangeDays * 86400000 : 0;
+  const since = rangeStart();
   const cut = (series) => sliceSince(series, since);
   // 商品名検索ではカート価格を頼んでいない（選ぶと引き直して出す）
   const noCartData = p.current.buyBox === null && !p.series.buyBox.length;
@@ -589,32 +578,18 @@ function candidateCharts(p) {
     { key: 'new', label: '新品', color: chartColor('new'), points: cut(p.series.newPrice) },
     { key: 'amazon', label: 'Amazon', color: chartColor('amazon'), points: cut(p.series.amazon) },
   ];
-  // カート（青）と並ぶので、ランキングは別の色にする
   const rankSeries = [{ key: 'rank', label: 'ランキング', color: chartColor('rank'), points: cut(p.series.rank) }];
 
-  const box = document.createElement('div');
-  box.className = 'candidate-charts';
-  const legend = document.createElement('div');
-  legend.className = 'legend';
-  legend.innerHTML = legendHtml([...priceSeries, ...rankSeries.map((s) => ({ ...s, label: 'ランキング（下）' }))]);
-  const canvas = (height, label) => {
-    const c = document.createElement('canvas');
-    c.height = height;
-    c.setAttribute('aria-label', label);
-    return c;
-  };
-  const priceCanvas = canvas(110, `${p.title || p.asin} の価格推移`);
-  const rankCanvas = canvas(70, `${p.title || p.asin} のランキング推移`);
-  const link = document.createElement('a');
-  link.className = 'keepa-open';
-  link.href = 'https://keepa.com/#!product/5-' + encodeURIComponent(p.asin);
-  link.target = '_blank';
-  link.rel = 'noopener noreferrer';
-  link.textContent = 'Keepaで開く';
-  box.append(legend, priceCanvas, rankCanvas, sellerChart(p, state.candidateCharts), link);
+  const name = p.title || p.asin;
+  const priceCanvas = chartCanvas(110, `${name} の価格推移`);
+  const rankCanvas = chartCanvas(70, `${name} のランキング推移`);
+  const legend = h('div', { class: 'legend' },
+    legendItems([...priceSeries, ...rankSeries.map((s) => ({ ...s, label: 'ランキング（下）' }))]));
+  const box = h('div', { class: 'candidate-charts' }, legend, priceCanvas, rankCanvas,
+    sellerChart(p, state.candidateCharts), externalLink(keepaProductUrl(p.asin), 'Keepaで開く', 'keepa-open'));
 
-  const price = new TimeChart(priceCanvas, { format: (v) => '¥' + Math.round(v).toLocaleString('ja-JP'), minHeight: 0 });
-  const rank = new TimeChart(rankCanvas, { format: (v) => '#' + Math.round(v).toLocaleString('ja-JP'), invertY: true, minHeight: 0 });
+  const price = new TimeChart(priceCanvas, { format: FMT.yen, minHeight: 0 });
+  const rank = new TimeChart(rankCanvas, { format: FMT.rank, invertY: true, minHeight: 0 });
   price.setSeries(priceSeries);
   rank.setSeries(rankSeries);
   state.candidateCharts.push(price, rank);
@@ -624,7 +599,7 @@ function candidateCharts(p) {
 // 新品出品者数の推移（うちFBAは破線）。仕入れキャプチャの候補カードと同じく、
 // 増えてきている＝価格競争が始まりそう、を見るためのもの。描いたグラフは owner に入れて後で片付ける
 function sellerChart(p, owner) {
-  const since = state.rangeDays ? Date.now() - state.rangeDays * 86400000 : 0;
+  const since = rangeStart();
   const now = p.current.countNew;
   const series = [
     { key: 'countNew', label: now === null ? '新品出品者' : `新品出品者 ${now}人`, color: chartColor('new'),
@@ -632,26 +607,17 @@ function sellerChart(p, owner) {
     { key: 'countNewFba', label: 'うちFBA', color: chartColor('fba'), dashed: true,
       points: sliceSince(p.series.countNewFba, since) },
   ];
-  const box = document.createElement('div');
-  box.className = 'seller-chart';
-  const legend = document.createElement('div');
-  legend.className = 'legend';
-  legend.innerHTML = legendHtml(series);
-  const canvas = document.createElement('canvas');
-  canvas.height = 80;
-  canvas.setAttribute('aria-label', `${p.title || p.asin} の新品出品者数の推移`);
-  box.append(legend, canvas);
-  const chart = new TimeChart(canvas, { format: (v) => Math.round(v) + '人', minHeight: 0 });
+  const legend = h('div', { class: 'legend' }, legendItems(series));
+  const canvas = chartCanvas(80, `${p.title || p.asin} の新品出品者数の推移`);
+  const chart = new TimeChart(canvas, { format: FMT.people, minHeight: 0 });
   chart.setSeries(series);
   owner.push(chart);
-  return box;
+  return h('div', { class: 'seller-chart' }, legend, canvas);
 }
 
 // 手残り（カートが無ければ新品の値段で計算）。候補の上の「仕入値」を入れると、利益・率・ROIを出す
 function moneyRow(p) {
-  const row = document.createElement('div');
-  row.className = 'money-row';
-  row.dataset.asin = p.asin;
+  const row = h('div', { class: 'money-row', dataset: { asin: p.asin } });
   renderMoney(row, p);
   return row;
 }
@@ -674,16 +640,17 @@ function renderMoney(row, p) {
   const priceText = `${p.current.buyBox ? 'カート' : '新品'}${yen(price)}`;
   const feeGap = p.referralPercent === null || p.fbaFee === null ? '（手数料の一部が分からない）' : '';
   if (cost) {
-    const tone = f.profit > 0 ? 'good' : 'critical';
-    row.className = 'money-row is-' + tone;
-    row.innerHTML = `<strong class="money-main">利益 ${yen(f.profit)}</strong>`
-      + `<span class="money-chip">率 ${f.marginPct === null ? '—' : f.marginPct.toFixed(1) + '%'}</span>`
-      + `<span class="money-chip">ROI ${f.roiPct === null ? '—' : f.roiPct.toFixed(0) + '%'}</span>`
-      + `<small>${priceText} − 手数料等${yen(f.totalFee)} − 仕入${yen(cost)}${feeGap}</small>`;
+    row.className = 'money-row is-' + (f.profit > 0 ? 'good' : 'critical');
+    row.replaceChildren(
+      h('strong', { class: 'money-main' }, `利益 ${yen(f.profit)}`),
+      h('span', { class: 'money-chip' }, `率 ${f.marginPct === null ? '—' : f.marginPct.toFixed(1) + '%'}`),
+      h('span', { class: 'money-chip' }, `ROI ${f.roiPct === null ? '—' : f.roiPct.toFixed(0) + '%'}`),
+      h('small', {}, `${priceText} − 手数料等${yen(f.totalFee)} − 仕入${yen(cost)}${feeGap}`));
   } else {
     row.className = 'money-row';
-    row.innerHTML = `<strong class="money-main">手残り ${yen(f.net)}</strong>`
-      + `<small>${priceText} − 手数料等${yen(f.totalFee)}${feeGap}。上の「仕入値」を入れると利益を出します</small>`;
+    row.replaceChildren(
+      h('strong', { class: 'money-main' }, `手残り ${yen(f.net)}`),
+      h('small', {}, `${priceText} − 手数料等${yen(f.totalFee)}${feeGap}。上の「仕入値」を入れると利益を出します`));
   }
 }
 
@@ -695,9 +662,7 @@ function refreshMoneyRows() {
 }
 
 function compactTable(p) {
-  const table = document.createElement('table');
-  table.className = 'avg-table compact';
-  table.setAttribute('aria-label', `${p.title || p.asin} の現在と平均`);
+  const table = h('table', { class: 'avg-table compact', 'aria-label': `${p.title || p.asin} の現在と平均` });
   table.innerHTML = averageTableHtml(p, { compact: true });
   return table;
 }
@@ -707,11 +672,10 @@ function compactTable(p) {
 async function selectCandidate(p) {
   state.explorerRequest++;
   $('candidates').hidden = true;
-  $('loading').hidden = false;
   let product = p;
   if (p.current.buyBox === null && !p.series.buyBox.length) {
     const request = state.lookupRequest;
-    $('loading-text').textContent = 'カート価格をKeepaで確認中…';
+    setLoading('カート価格をKeepaで確認中…');
     try {
       const { products } = await fetchProducts({ asin: p.asin }, keepaOpts());
       rememberProducts(products);
@@ -727,21 +691,13 @@ async function selectCandidate(p) {
 function candidateStats(p) {
   const c = p.current;
   const price = c.buyBox ? `カート ${yen(c.buyBox)}` : (c.newPrice ? `新品 ${yen(c.newPrice)}` : '価格不明');
-  const items = [
+  return h('div', { class: 'candidate-stats' }, [
     price,
     c.rank === null ? 'ランキング —' : `ランキング #${num(c.rank)}`,
     `30日 ${p.drops30 ?? '—'}回`,
     c.countNew === null ? '出品者 —' : `出品者 ${c.countNew}人`,
     c.amazon === null ? 'Amazonなし' : 'Amazonあり',
-  ];
-  const box = document.createElement('div');
-  box.className = 'candidate-stats';
-  for (const text of items) {
-    const chip = document.createElement('span');
-    chip.textContent = text;
-    box.appendChild(chip);
-  }
-  return box;
+  ].map((text) => h('span', {}, text)));
 }
 
 function hasVariationsHint(product) {
@@ -751,22 +707,24 @@ function hasVariationsHint(product) {
 }
 
 function variationButton(product) {
-  const btn = document.createElement('button');
-  btn.type = 'button';
-  btn.className = 'pill variant-graphs';
-  btn.textContent = 'バリエーション別グラフを見る';
-  btn.addEventListener('click', () => showVariations(product));
-  return btn;
+  return h('button', { type: 'button', class: 'pill variant-graphs', onclick: () => showVariations(product) },
+    'バリエーション別グラフを見る');
+}
+
+// 型番検索・バリエーションの一覧を空にして閉じる（グラフの見張りも外す）
+function closeExplorer() {
+  state.explorerCharts = destroyCharts(state.explorerCharts);
+  const panel = $('model-explorer');
+  panel.hidden = true;
+  panel.querySelectorAll('.btn-more').forEach((button) => button.remove());
+  $('model-graph-list').replaceChildren();
 }
 
 function openExplorer(title, status) {
-  state.explorerCharts.forEach((chart) => chart.destroy());
-  state.explorerCharts = [];
+  closeExplorer();
   const panel = $('model-explorer');
-  panel.querySelectorAll('.btn-more').forEach((button) => button.remove());
   $('model-explorer-title').textContent = title;
   $('model-explorer-status').textContent = status;
-  $('model-graph-list').replaceChildren();
   panel.hidden = false;
   panel.scrollIntoView({ block: 'nearest' });
   return $('model-graph-list');
@@ -786,25 +744,17 @@ function graphImageUrl(asin) {
 
 // タップでKeepaの商品ページを開くグラフ画像。読めなければ壊れた画像の代わりに一言出す
 function keepaFigure(asin, title) {
-  const figure = document.createElement('figure');
-  figure.className = 'keepa-shot';
-  const link = document.createElement('a');
-  link.href = 'https://keepa.com/#!product/5-' + encodeURIComponent(asin);
-  link.target = '_blank';
-  link.rel = 'noopener noreferrer';
-  const image = document.createElement('img');
-  image.src = graphImageUrl(asin);
-  image.alt = `${title || asin} のKeepa価格推移グラフ`;
-  image.loading = 'lazy';
-  image.decoding = 'async';
-  const unavailable = document.createElement('span');
-  unavailable.className = 'hint';
-  unavailable.hidden = true;
-  unavailable.textContent = 'グラフ画像を表示できません。Keepaで開いて確認してください。';
-  image.onerror = () => { image.hidden = true; unavailable.hidden = false; };
+  const unavailable = h('span', { class: 'hint', hidden: true },
+    'グラフ画像を表示できません。Keepaで開いて確認してください。');
+  // loading は src より先に決める（後だと、遅延させずに全部の画像を一度に読みにいく）
+  const image = h('img', {
+    loading: 'lazy', decoding: 'async', alt: `${title || asin} のKeepa価格推移グラフ`,
+    onerror: () => { image.hidden = true; unavailable.hidden = false; },
+    src: graphImageUrl(asin),
+  });
+  const link = externalLink(keepaProductUrl(asin), '');
   link.append(image, unavailable);
-  figure.appendChild(link);
-  return figure;
+  return h('figure', { class: 'keepa-shot' }, link);
 }
 
 /**
@@ -813,33 +763,19 @@ function keepaFigure(asin, title) {
  * 現在／30日／90日の表。バリエーションはASINしか分からないので、数字は後から fill() で入れる
  */
 function graphCard({ asin, title, subtitle, product }) {
-  const card = document.createElement('article');
-  card.className = 'model-graph-card';
-  const heading = document.createElement('h4');
-  heading.textContent = title || asin;
-  const meta = document.createElement('p');
-  meta.className = 'hint';
-  meta.textContent = [asin, subtitle].filter(Boolean).join(' · ');
-  const data = document.createElement('div');
-  data.className = 'variant-data';
-  const actions = document.createElement('div');
-  actions.className = 'variant-actions';
-  card.append(heading, meta, keepaFigure(asin, title), data, actions);
-  card.setStatus = (text) => {
-    const status = document.createElement('p');
-    status.className = 'hint';
-    status.textContent = text;
-    data.replaceChildren(status);
-  };
+  const data = h('div', { class: 'variant-data' });
+  const actions = h('div', { class: 'variant-actions' });
+  const card = h('article', { class: 'model-graph-card' },
+    h('h4', {}, title || asin),
+    h('p', { class: 'hint' }, [asin, subtitle].filter(Boolean).join(' · ')),
+    keepaFigure(asin, title), data, actions);
+  card.setStatus = (text) => data.replaceChildren(h('p', { class: 'hint' }, text));
   card.fill = (p) => {
     data.replaceChildren(sellerChart(p, state.explorerCharts), moneyRow(p), compactTable(p));
-    const detail = document.createElement('button');
-    detail.type = 'button';
-    detail.className = 'pill';
-    detail.textContent = 'この商品の詳細を見る';
-    detail.addEventListener('click', () => selectCandidate(p));
-    actions.replaceChildren(detail);
-    if (hasVariationsHint(p)) actions.appendChild(variationButton(p));
+    actions.replaceChildren(...[
+      h('button', { type: 'button', class: 'pill', onclick: () => selectCandidate(p) }, 'この商品の詳細を見る'),
+      hasVariationsHint(p) && variationButton(p),
+    ].filter(Boolean));
   };
   if (product) card.fill(product);
   return card;
@@ -851,13 +787,14 @@ async function fillVariantCards(cards, asins, request) {
   const missing = asins.filter((asin) => !productCache.has(asin));
   let failure = '';
   if (missing.length) {
-    cards.forEach((card, i) => { if (!productCache.has(asins[i])) card.setStatus(`Keepaの数字を取得中…（${missing.length}件・1件1トークン）`); });
+    const waiting = `Keepaの数字を取得中…（${missing.length}件・1件1トークン）`;
+    cards.forEach((card, i) => { if (!productCache.has(asins[i])) card.setStatus(waiting); });
     try {
       const { products } = await fetchProducts({ asin: missing.join(',') },
         { ...keepaOpts(), buybox: false, rating: false, offers: false });
       rememberProducts(products);
     } catch (error) {
-      failure = String(error.message || error);
+      failure = errorText(error);
     }
     if (request !== state.explorerRequest) return;
   }
@@ -890,7 +827,7 @@ async function searchByModel(model, source) {
     }
   } catch (error) {
     if (request !== state.explorerRequest) return;
-    $('model-explorer-status').textContent = `型番で再検索できませんでした（${String(error.message || error)}）。元の候補のグラフを表示します。`;
+    $('model-explorer-status').textContent = `型番で再検索できませんでした（${errorText(error)}）。元の候補のグラフを表示します。`;
     list.appendChild(graphCard({ asin: source.asin, title: source.title, product: source }));
   }
 }
@@ -924,9 +861,7 @@ async function showVariations(product) {
     }
     $('model-explorer-status').textContent = `${entries.length}件のバリエーションがあります。型番だけでなく、現物のサイズ・色・JANを確認してください。`;
     let shown = 0;
-    const more = document.createElement('button');
-    more.type = 'button';
-    more.className = 'btn btn-ghost btn-more';
+    const more = h('button', { type: 'button', class: 'btn btn-ghost btn-more' });
     const appendBatch = () => {
       const batch = entries.slice(shown, shown + 20);
       const cards = batch.map((entry) => {
@@ -944,7 +879,7 @@ async function showVariations(product) {
     list.after(more);
   } catch (error) {
     if (request !== state.explorerRequest) return;
-    $('model-explorer-status').textContent = `バリエーションを取得できませんでした（${String(error.message || error)}）。元の商品のグラフを表示します。`;
+    $('model-explorer-status').textContent = `バリエーションを取得できませんでした（${errorText(error)}）。元の商品のグラフを表示します。`;
     list.appendChild(graphCard({ asin: product.asin, title: product.title, product }));
   }
 }
@@ -953,8 +888,6 @@ async function showProduct(product) {
   // 候補の選び直しも別の商品なので、前の商品の規制結果を受け付けない
   const request = ++state.productRequest;
   state.product = product;
-  $('loading').hidden = false;
-  $('loading-text').textContent = '出品規制を確認中…';
 
   // 商品名から辿り着いた商品は、スキャンしたJANの商品とは限らない。
   // 結果画面でも出どころを出し続ける（候補画面の断り書きは隠れてしまうため）
@@ -976,7 +909,7 @@ async function showProduct(product) {
   // 規制の問い合わせが遅くても、商品の中身は先に描いて待たせない。
   // ただしcanvasは「表示されてから」でないと幅が0のまま描かれるので、
   // 先にカードを出してから renderProduct を呼ぶ（順番を入れ替えないこと）
-  $('loading').hidden = true;
+  setLoading('');
   $('result').hidden = false;
   renderProduct(product);
   // 候補の上で入れた仕入値は、選んだ商品の利益計算にもそのまま使う
@@ -1002,7 +935,7 @@ function renderProduct(p) {
   $('product-category').textContent = p.category || '';
 
   $('link-amazon').href = 'https://www.amazon.co.jp/dp/' + p.asin;
-  $('link-keepa').href = 'https://keepa.com/#!product/5-' + p.asin;
+  $('link-keepa').href = keepaProductUrl(p.asin);
   $('link-seller').href = 'https://sellercentral.amazon.co.jp/productsearch?q=' + p.asin;
   const pritarHash = 'fba_autoasin=' + encodeURIComponent(p.asin)
     + (p.title ? '&fba_autoname=' + encodeURIComponent(p.title) : '');
@@ -1017,10 +950,10 @@ function renderProduct(p) {
   $('in-tax').checked = state.settings.includeReferralTax !== false;
   $('in-cost').value = '';
 
-  const src = [];
-  src.push(p.referralPercent ? `紹介料${p.referralPercent}%はKeepaの実データ` : '紹介料はKeepaに無いので手入力してください');
-  src.push(p.fbaFee !== null ? 'FBA手数料もKeepaの実データ' : 'FBA手数料はKeepaに無いので手入力してください');
-  $('fee-source').textContent = src.join(' / ') + '。';
+  $('fee-source').textContent = [
+    p.referralPercent ? `紹介料${p.referralPercent}%はKeepaの実データ` : '紹介料はKeepaに無いので手入力してください',
+    p.fbaFee !== null ? 'FBA手数料もKeepaの実データ' : 'FBA手数料はKeepaに無いので手入力してください',
+  ].join(' / ') + '。';
 
   renderStats(p);
   setRange(state.rangeDays);
@@ -1065,7 +998,7 @@ function renderKaitori(result) {
     ? `現在の買取最高 ${yen(Number(best.price))}${best.shop ? `（${best.shop}）` : ''}`
     : '現在の買取価格は見つかりませんでした。';
 
-  const since = state.rangeDays ? Date.now() - state.rangeDays * 86400000 : 0;
+  const since = rangeStart();
   const points = (result.points || [])
     .filter((p) => Number.isFinite(Number(p.t)) && Number(p.v) > 0 && Number(p.t) >= since)
     .map((p) => ({ t: Number(p.t), v: Number(p.v), shop: p.shop || '' }))
@@ -1080,33 +1013,24 @@ function renderKaitori(result) {
 
   chartBox.hidden = false;
   historyNote.textContent = `${points.length}日分の最高買取価格`;
-  const color = chartColor('kaitori');
-  state.charts.kaitori.setSeries([
-    { key: 'kaitori', label: '買取最高値', color, points },
-  ]);
-  $('legend-kaitori').innerHTML = `<span><i style="background:${color}"></i>買取最高値</span>`;
+  const series = [{ key: 'kaitori', label: '買取最高値', color: chartColor('kaitori'), points }];
+  state.charts.kaitori.setSeries(series);
+  $('legend-kaitori').replaceChildren(...legendItems(series));
 }
 
+// 「いまの状況」: ランキング・カート価格・新品出品者・Amazon本体の「現在／7日／30日／90日」の表と、
+// 表に入らない2つ（新品最安・30日の販売数）
 function renderStats(p) {
-  renderAverageTable(p);
-
-  const cells = [];
-  const push = (label, value, note, tone) => cells.push(
-    `<div class="stat"><span class="stat-label">${label}</span>
-     <span class="stat-value${tone ? ' is-' + tone : ''}">${value}</span>
-     ${note ? `<span class="stat-note">${note}</span>` : ''}</div>`);
-
-  push('新品最安', yen(p.current.newPrice), '');
-  push('30日の販売数', p.drops30 === null ? '—' : `約${p.drops30}回`,
-    p.drops90 === null ? '' : `90日で約${p.drops90}回`,
-    p.drops30 === null ? null : (p.drops30 >= state.settings.minDrops30 ? 'good' : 'critical'));
-
-  $('stats').innerHTML = cells.join('');
-}
-
-// ランキング・カート価格・新品出品者・Amazon本体の「現在／7日／30日／90日」
-function renderAverageTable(p) {
   $('avg-table').innerHTML = averageTableHtml(p);
+  const stat = (label, value, note, tone) => h('div', { class: 'stat' },
+    h('span', { class: 'stat-label' }, label),
+    h('span', { class: 'stat-value' + (tone ? ' is-' + tone : '') }, value),
+    note && h('span', { class: 'stat-note' }, note));
+  $('stats').replaceChildren(
+    stat('新品最安', yen(p.current.newPrice)),
+    stat('30日の販売数', p.drops30 === null ? '—' : `約${p.drops30}回`,
+      p.drops90 === null ? '' : `90日で約${p.drops90}回`,
+      p.drops30 === null ? null : (p.drops30 >= state.settings.minDrops30 ? 'good' : 'critical')));
 }
 
 /**
@@ -1170,17 +1094,23 @@ function renderProfitAndVerdict() {
   });
 
   $('bd-price').textContent = yen(profit.price);
-  $('bd-referral').textContent = '-' + yen(profit.referralFee).replace('¥', '¥');
+  $('bd-referral').textContent = '-' + yen(profit.referralFee);
   $('bd-fba').textContent = '-' + yen(profit.fbaFee);
   $('bd-other').textContent = '-' + yen(profit.otherCost);
   $('bd-net').textContent = yen(profit.net);
   $('bd-cost').textContent = profit.cost ? '-' + yen(profit.cost) : '—';
 
-  const pv = $('bd-profit');
-  pv.textContent = profit.cost ? yen(profit.profit) : '仕入値を入力';
-  pv.className = 'profit-value' + (profit.cost ? (profit.profit > 0 ? ' is-good' : ' is-critical') : '');
+  // 粗利は判定の下（すぐ見る用）と内訳の最後（計算の確かめ用）の2か所
+  const tone = profit.cost ? (profit.profit > 0 ? 'is-good' : 'is-critical') : '';
+  for (const id of ['bd-profit', 'bd-gross']) {
+    $(id).textContent = profit.cost ? yen(profit.profit) : '—';
+    $(id).className = tone;
+  }
   $('bd-margin').textContent = profit.marginPct === null || !profit.cost ? '—' : profit.marginPct.toFixed(1) + '%';
   $('bd-roi').textContent = profit.roiPct === null ? '—' : profit.roiPct.toFixed(0) + '%';
+  // 仕入値を入れる前は「— — —」を並べず、上限だけ出す
+  $('cost-result').hidden = !profit.cost;
+  $('cost-limit').textContent = costLimitText(profit);
 
   renderRestriction(state.restriction);
   const verdict = judge(p, profit, state.restriction, {
@@ -1196,30 +1126,32 @@ function renderProfitAndVerdict() {
   box.className = 'verdict verdict-' + verdict.level;
   $('verdict-icon').textContent = { good: '◎', warning: '△', critical: '✕' }[verdict.level];
   $('verdict-label').textContent = judgeLabel(verdict);
-  $('reasons').innerHTML = verdict.reasons
-    .map((r) => `<li class="r-${r.level}">${escapeHtml(r.text)}</li>`).join('');
+  $('reasons').replaceChildren(...verdict.reasons.map((r) => h('li', { class: 'r-' + r.level }, r.text)));
+}
+
+// 仕入れてよい上限。設定の「目標利益率」と「最低粗利」を両方満たす仕入値の最大（棚の前で値札と見比べる用）
+function costLimitText(profit) {
+  if (!profit.price) return '売価が分からないので、仕入値の上限を出せません（手数料の欄に売価を入れてください）';
+  const minMargin = Number(state.settings.minMarginPct) || 0;
+  const minProfit = Number(state.settings.minProfitYen) || 0;
+  const goal = `利益率${minMargin}%・粗利${yen(minProfit)}以上`;
+  const limit = Math.floor(profit.net - Math.max(minProfit, (profit.price * minMargin) / 100));
+  return limit > 0 ? `${goal}なら、仕入値 ${yen(limit)} まで` : `この売価では、${goal}に届きません`;
 }
 
 /* ------------------------------ グラフ ------------------------------ */
 
 function buildCharts() {
-  state.charts.price = new TimeChart($('chart-price'), { format: (v) => '¥' + Math.round(v).toLocaleString('ja-JP') });
-  state.charts.price.setTooltipEl($('tip-price'));
-
-  state.charts.sellers = new TimeChart($('chart-sellers'), { format: (v) => Math.round(v) + '人' });
-  state.charts.sellers.setTooltipEl($('tip-sellers'));
-
+  const chart = (name, opts) => {
+    const c = new TimeChart($('chart-' + name), opts);
+    c.setTooltipEl($('tip-' + name));
+    return c;
+  };
+  state.charts.price = chart('price', { format: FMT.yen });
+  state.charts.sellers = chart('sellers', { format: FMT.people });
   // ランキングは数字が小さいほど良いので、上下を反転して「上＝売れている」にする
-  state.charts.rank = new TimeChart($('chart-rank'), {
-    format: (v) => '#' + Math.round(v).toLocaleString('ja-JP'),
-    invertY: true,
-  });
-  state.charts.rank.setTooltipEl($('tip-rank'));
-
-  state.charts.kaitori = new TimeChart($('chart-kaitori'), {
-    format: (v) => '¥' + Math.round(v).toLocaleString('ja-JP'),
-  });
-  state.charts.kaitori.setTooltipEl($('tip-kaitori'));
+  state.charts.rank = chart('rank', { format: FMT.rank, invertY: true });
+  state.charts.kaitori = chart('kaitori', { format: FMT.yen });
 
   for (const btn of $('range-tabs').querySelectorAll('button')) {
     btn.addEventListener('click', () => setRange(Number(btn.dataset.days)));
@@ -1249,10 +1181,11 @@ function chartColor(name) {
 const darkQuery = window.matchMedia ? window.matchMedia('(prefers-color-scheme: dark)') : null;
 const THEME_SURFACE = { light: '#fcfcfb', dark: '#1a1a19' };   // app.css の --surface-1 と同じ
 
+// 設定で「通常」「ダーク」を選んでいればその色。「端末に合わせる」なら null
+const fixedTheme = () => (['light', 'dark'].includes(state.settings.theme) ? state.settings.theme : null);
+
 function currentTheme() {
-  const t = state.settings.theme;
-  if (t === 'light' || t === 'dark') return t;
-  return darkQuery && darkQuery.matches ? 'dark' : 'light';
+  return fixedTheme() || (darkQuery && darkQuery.matches ? 'dark' : 'light');
 }
 
 function applyTheme() {
@@ -1263,7 +1196,7 @@ function applyTheme() {
   const meta = document.querySelector('meta[name="theme-color"]');
   if (meta) meta.setAttribute('content', THEME_SURFACE[theme]);
   $('btn-theme').setAttribute('aria-pressed', String(theme === 'dark'));
-  $('set-theme').value = ['light', 'dark'].includes(state.settings.theme) ? state.settings.theme : 'auto';
+  $('set-theme').value = fixedTheme() || 'auto';
   // canvas は自分では色が変わらない。いま見えているグラフを描き直す（隠れている分は表示されたときに描く）
   if (changed) {
     for (const chart of [...Object.values(state.charts), ...state.candidateCharts, ...state.explorerCharts]) chart.draw();
@@ -1282,7 +1215,7 @@ function bindTheme() {
   $('set-theme').addEventListener('change', (ev) => setTheme(ev.target.value));
   // 「端末に合わせる」の間は、端末側の切り替え（夜に自動でダーク等）にも付いていく
   if (darkQuery && darkQuery.addEventListener) {
-    darkQuery.addEventListener('change', () => { if (state.settings.theme !== 'light' && state.settings.theme !== 'dark') applyTheme(); });
+    darkQuery.addEventListener('change', () => { if (!fixedTheme()) applyTheme(); });
   }
 }
 
@@ -1296,7 +1229,7 @@ function bindTheme() {
 function renderKeepaGraph(p) {
   const img = $('keepa-graph');
   const status = $('keepa-graph-status');
-  $('keepa-graph-link').href = 'https://keepa.com/#!product/5-' + encodeURIComponent(p.asin);
+  $('keepa-graph-link').href = keepaProductUrl(p.asin);
   img.hidden = true;
   status.hidden = false;
   status.textContent = 'Keepaのグラフを読み込み中…';
@@ -1321,7 +1254,7 @@ function drawCharts() {
   const p = state.product;
   if (!p) return;
   renderKeepaGraph(p);
-  const since = state.rangeDays ? Date.now() - state.rangeDays * 86400000 : 0;
+  const since = rangeStart();
   const cut = (s) => sliceSince(s, since);
 
   // keepa.comの3段（価格・ランキング・出品者数）と同じ中身。FBAは同じ色の破線で、元の線との関係が分かるように
@@ -1333,14 +1266,14 @@ function drawCharts() {
   ];
   state.charts.price.setSeries(priceSeries);
   // 凡例は色だけに頼らないための保険。線が1本でも出しておく
-  $('legend-price').innerHTML = legendHtml(priceSeries);
+  $('legend-price').replaceChildren(...legendItems(priceSeries));
 
   const sellerSeries = [
     { key: 'countNew', label: '新品（合計）', color: chartColor('new'), points: cut(p.series.countNew) },
     { key: 'countNewFba', label: 'うちFBA', color: chartColor('fba'), dashed: true, points: cut(p.series.countNewFba) },
   ];
   state.charts.sellers.setSeries(sellerSeries);
-  $('legend-sellers').innerHTML = legendHtml(sellerSeries);
+  $('legend-sellers').replaceChildren(...legendItems(sellerSeries));
   state.charts.rank.setSeries([
     { key: 'rank', label: 'ランキング', color: chartColor('rank'), points: cut(p.series.rank) },
   ]);
@@ -1352,19 +1285,19 @@ function drawCharts() {
 
 // 凡例。破線の線は凡例も破線にする。この期間にデータの無い線も「（なし）」と書いて残す
 // （黙って消すと「Amazonの線が無い＝表示の不具合」に見える。本当に売っていなかったと分かるように）
-function legendHtml(series) {
+function legendItems(series) {
   return series.map((s) => {
     const empty = !s.points.some((x) => x.v !== null);
-    const swatch = s.dashed ? `border-color:${s.color}` : `background:${s.color}`;
-    const label = empty ? (s.emptyLabel || `${s.label}（なし）`) : s.label;
-    return `<span class="${empty ? 'is-empty' : ''}"><i class="${s.dashed ? 'is-dashed' : ''}" style="${swatch}"></i>${label}</span>`;
-  }).join('');
+    return h('span', { class: empty ? 'is-empty' : null },
+      h('i', { class: s.dashed ? 'is-dashed' : null, style: (s.dashed ? 'border-color:' : 'background:') + s.color }),
+      empty ? (s.emptyLabel || `${s.label}（なし）`) : s.label);
+  });
 }
 
 // グラフが読めない/読みにくいときのための数値表。月ごとにまとめる
 function renderDataTable(p, since) {
   const months = new Map();
-  const bucket = (key, series, pick) => {
+  const bucket = (key, series) => {
     for (const pt of series) {
       if (pt.v === null || pt.t < since) continue;
       const d = new Date(pt.t);
@@ -1394,11 +1327,29 @@ function renderDataTable(p, since) {
 
 /* ============================ 結果画面の操作 ============================ */
 
+// 候補一覧の「コンパクト表示」（グラフと表を隠して数を並べる）。端末ごとに覚える
+function bindCandidateDensity() {
+  const button = $('candidate-density');
+  const apply = () => {
+    const compact = state.settings.compactCandidates === true;
+    $('candidate-list').classList.toggle('is-compact', compact);
+    button.setAttribute('aria-pressed', String(compact));
+  };
+  apply();
+  button.addEventListener('click', () => {
+    state.settings.compactCandidates = !state.settings.compactCandidates;
+    store.saveSettings(state.settings);
+    apply();
+  });
+}
+
 function bindResultView() {
   for (const id of ['in-price', 'in-cost', 'in-referral', 'in-fba', 'in-other']) {
     $(id).addEventListener('input', renderProfitAndVerdict);
   }
   $('in-tax').addEventListener('change', renderProfitAndVerdict);
+  // スマホのキーボードの「完了」で閉じる（入力欄はフォームではないので、Enterでは何も起きない）
+  $('in-cost').addEventListener('keydown', (ev) => { if (ev.key === 'Enter') ev.target.blur(); });
   // 候補共通の仕入値。入れるたびに、候補とバリエーションのカードの利益を出し直す
   $('cand-cost').addEventListener('input', refreshMoneyRows);
 
@@ -1433,7 +1384,14 @@ function saveAndNext() {
   if (state.cameraWasOn && !reloadWhenIdle) startCamera();
 }
 
+// 読み込み中の表示。文字を渡すと出し、空なら消す
+function setLoading(text) {
+  $('loading').hidden = !text;
+  if (text) $('loading-text').textContent = text;
+}
+
 function showError(msg) {
+  setLoading('');
   const box = $('error-box');
   box.hidden = false;
   box.textContent = msg;
@@ -1445,30 +1403,14 @@ function showError(msg) {
 function renderHistory() {
   const list = store.loadHistory();
   $('history-block').hidden = list.length === 0;
-  const ul = $('history-list');
-  ul.innerHTML = '';
-  for (const x of list.slice(0, 50)) {
-    const li = document.createElement('li');
-    li.className = 'history-item';
-
-    const open = document.createElement('button');
-    open.type = 'button';
-    open.className = 'history-open';
-    open.innerHTML = `${x.image ? `<img src="${x.image}" alt="">` : ''}
-      <span class="history-main">
-        <p class="history-title">${escapeHtml(x.title || x.asin)}</p>
-        <p class="history-sub">${x.asin} · ${x.cost ? '粗利 ' + yen(x.profit) : '仕入値未入力'}
-          · ${new Date(x.ts).toLocaleDateString('ja-JP')}</p>
-      </span>`;
-    open.addEventListener('click', () => lookup({ asin: x.asin, jan: x.jan }));
-
-    const badge = document.createElement('span');
-    badge.className = 'history-badge badge-' + (x.judgeLevel || 'warning');
-    badge.textContent = x.judgeLabel || '—';
-
-    li.append(open, badge);
-    ul.appendChild(li);
-  }
+  $('history-list').replaceChildren(...list.slice(0, 50).map((x) => h('li', { class: 'history-item' },
+    h('button', { type: 'button', class: 'history-open', onclick: () => lookup({ asin: x.asin, jan: x.jan }) },
+      x.image && h('img', { src: x.image, alt: '' }),
+      h('span', { class: 'history-main' },
+        h('span', { class: 'history-title' }, x.title || x.asin),
+        h('span', { class: 'history-sub' },
+          [x.asin, x.cost ? '粗利 ' + yen(x.profit) : '仕入値未入力', new Date(x.ts).toLocaleDateString('ja-JP')].join(' · ')))),
+    h('span', { class: 'history-badge badge-' + (x.judgeLevel || 'warning') }, x.judgeLabel || '—'))));
 }
 
 function exportCsv() {
@@ -1476,9 +1418,7 @@ function exportCsv() {
   if (list.length === 0) return;
   const blob = new Blob([store.historyToCsv(list)], { type: 'text/csv;charset=utf-8' });
   const url = URL.createObjectURL(blob);
-  const a = document.createElement('a');
-  a.href = url;
-  a.download = `asinスキャナ_${new Date().toISOString().slice(0, 10)}.csv`;
+  const a = h('a', { href: url, download: `asinスキャナ_${new Date().toISOString().slice(0, 10)}.csv` });
   document.body.appendChild(a);
   a.click();
   a.remove();
@@ -1580,11 +1520,6 @@ function bindSettingsView() {
     // GASのURLを入れ直したら、その場でKeepaキーを取りに行く
     syncFromGas();
   });
-}
-
-function escapeHtml(s) {
-  return String(s ?? '').replace(/[&<>"']/g, (c) => (
-    { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 }
 
 init();

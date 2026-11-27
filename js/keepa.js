@@ -234,6 +234,19 @@ function firstNumber(list) {
 }
 
 /**
+ * GASウェブアプリの ?action=… を呼ぶ。HTTPの失敗と {ok:false} は Error にする。
+ * GASのURLは「持っている人だけが使える鍵」なので、エラー文にURLを入れない
+ */
+async function callGas(gasUrl, params, failMessage) {
+  const url = gasUrl + (gasUrl.includes('?') ? '&' : '?') + new URLSearchParams(params);
+  const res = await fetch(url, { mode: 'cors' });
+  if (!res.ok) throw new Error('GAS HTTP ' + res.status);
+  const body = await res.json();
+  if (!body.ok) throw new Error(body.error || failMessage);
+  return body;
+}
+
+/**
  * Keepaから商品を引く。
  *   query: {code: JAN} / {asin: ASIN} / {term: 商品名}
  * term は「JANがKeepaに登録されていない商品」を商品名から拾うための経路で、
@@ -274,13 +287,7 @@ export async function fetchProducts(query, opts) {
 
   const tryProxy = async () => {
     if (!gasUrl) throw new Error('GASのURLが未設定です');
-    const url = gasUrl + (gasUrl.includes('?') ? '&' : '?')
-      + new URLSearchParams({ action: 'keepa', ...params });
-    const res = await fetch(url, { mode: 'cors' });
-    if (!res.ok) throw new Error('GAS HTTP ' + res.status);
-    const body = await res.json();
-    if (!body.ok) throw new Error(body.error || 'GAS側でKeepa取得に失敗');
-    return body.data;
+    return (await callGas(gasUrl, { action: 'keepa', ...params }, 'GAS側でKeepa取得に失敗')).data;
   };
 
   // キーを手入力していない端末はGAS経由だけ。キーはGASの中にしか無いので、
@@ -314,12 +321,8 @@ export async function fetchProducts(query, opts) {
  */
 export async function fetchSharedConfig(gasUrl) {
   if (!gasUrl) throw new Error('GASのURLが未設定です');
-  const url = gasUrl + (gasUrl.includes('?') ? '&' : '?')
-    + new URLSearchParams({ action: 'config' });
-  const res = await fetch(url, { mode: 'cors' });
-  if (!res.ok) throw new Error('GAS HTTP ' + res.status);
-  const body = await res.json();
-  if (!body.ok || !body.config) throw new Error(body.error || 'GASが設定を返しませんでした');
+  const body = await callGas(gasUrl, { action: 'config' }, 'GASが設定を返しませんでした');
+  if (!body.config) throw new Error('GASが設定を返しませんでした');
   const c = body.config;
   return {
     keepaKeySet: typeof c.keepaKeySet === 'boolean' ? c.keepaKeySet : (c.keepaKey ? true : null),
@@ -336,13 +339,7 @@ export async function fetchSharedConfig(gasUrl) {
  */
 export async function fetchJanName(code, gasUrl) {
   if (!gasUrl) throw new Error('GASのURLが未設定のため、商品名を調べられません');
-  const url = gasUrl + (gasUrl.includes('?') ? '&' : '?')
-    + new URLSearchParams({ action: 'janname', code });
-  const res = await fetch(url, { mode: 'cors' });
-  if (!res.ok) throw new Error('GAS HTTP ' + res.status);
-  const body = await res.json();
-  if (!body.ok) throw new Error(body.error || '商品名を調べられませんでした');
-  return body;
+  return callGas(gasUrl, { action: 'janname', code }, '商品名を調べられませんでした');
 }
 
 /**
@@ -352,13 +349,7 @@ export async function fetchJanName(code, gasUrl) {
 export async function fetchKaitoriHistory(jan, gasUrl) {
   if (!gasUrl || !jan) return null;
   try {
-    const url = gasUrl + (gasUrl.includes('?') ? '&' : '?')
-      + new URLSearchParams({ action: 'kaitori', jan });
-    const res = await fetch(url, { mode: 'cors' });
-    if (!res.ok) throw new Error('GAS HTTP ' + res.status);
-    const body = await res.json();
-    if (!body.ok) throw new Error(body.error || '買取価格を取得できませんでした');
-    return body;
+    return await callGas(gasUrl, { action: 'kaitori', jan }, '買取価格を取得できませんでした');
   } catch (e) {
     return null;
   }
@@ -371,12 +362,8 @@ export async function fetchKaitoriHistory(jan, gasUrl) {
 export async function fetchRestriction(asin, gasUrl) {
   if (!gasUrl) return { status: '?', code: 'NO_GAS', message: 'GAS未設定' };
   try {
-    const url = gasUrl + (gasUrl.includes('?') ? '&' : '?')
-      + new URLSearchParams({ action: 'restriction', asin });
-    const res = await fetch(url, { mode: 'cors' });
-    if (!res.ok) throw new Error('HTTP ' + res.status);
-    const body = await res.json();
-    if (!body.ok || !body.restriction) throw new Error(body.error || '応答が不正');
+    const body = await callGas(gasUrl, { action: 'restriction', asin }, '応答が不正');
+    if (!body.restriction) throw new Error('応答が不正');
     return body.restriction;
   } catch (e) {
     return { status: '?', code: 'ERROR', message: String(e.message || e) };
