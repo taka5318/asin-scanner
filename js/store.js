@@ -19,6 +19,7 @@ export const DEFAULT_SETTINGS = {
   includeReferralTax: true, // 紹介料に消費税10%を足す
   defaultOtherCost: 0,      // 送料・梱包などの既定値
   rangeDays: 90,
+  compactCandidates: false,
   minMarginPct: 15,
   minProfitYen: 300,
   minDrops30: 3,

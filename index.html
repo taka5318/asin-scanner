@@ -20,13 +20,19 @@
     <span class="brand-name">ASINスキャナ</span>
     <span class="brand-ver" id="app-version">v–</span>
   </div>
-  <button type="button" class="icon-btn" id="btn-settings" aria-label="設定">⚙</button>
+  <button type="button" class="pill" id="btn-settings">設定</button>
 </header>
 
 <main id="main">
 
   <!-- ============ スキャン画面 ============ -->
   <section id="view-scan" class="view">
+    <p class="notice notice-warn" id="transfer-import-note" role="status" hidden>接続先はこの画面で使えます。次回も使うにはブラウザのサイトデータ保存を許可し、設定用リンクを開き直してください。</p>
+    <div class="card" id="profile-setup" hidden>
+      <h2>このブラウザの初回設定</h2>
+      <p>設定済みのPCで「設定用リンクをコピー」し、このプロファイルで開いてください。</p>
+      <button type="button" class="btn btn-ghost" id="setup-manually">接続先を入力する</button>
+    </div>
     <div class="scanner-frame" id="scanner-frame" hidden>
       <video id="video" playsinline muted></video>
       <div class="scan-guide" aria-hidden="true"><span class="scan-line"></span></div>
@@ -87,7 +93,10 @@
 
     <!-- JANが複数ASINに当たったときの候補選択 -->
     <div id="candidates" class="card" hidden>
-      <h2 id="candidates-title">候補が複数あります</h2>
+      <div class="candidate-head">
+        <h2 id="candidates-title">候補が複数あります</h2>
+        <button type="button" class="pill" id="candidate-density" aria-controls="candidate-list" aria-pressed="false">コンパクト表示</button>
+      </div>
       <p class="hint" id="candidates-hint">このJANに複数のASINが紐づいています。出品するものを選んでください。</p>
       <ul class="candidate-list" id="candidate-list"></ul>
       <section class="model-explorer" id="model-explorer" aria-label="Keepaの型番・バリエーショングラフ" hidden>
@@ -295,6 +304,12 @@
           <b>このURLは人に見せたり公開の場に貼ったりしないでください。</b></small>
       </label>
 
+      <div class="profile-transfer">
+        <button type="button" id="copy-setup-link" class="btn btn-ghost">設定用リンクをコピー</button>
+        <p class="hint">別のPCやプロファイルで開くと、保存済みのGAS接続先を引き継ぎます。使う方にだけ渡してください。履歴と表示設定は各プロファイルに保存します。</p>
+        <p id="transfer-status" role="status"></p>
+        <input id="transfer-manual" type="text" aria-label="手動コピー用の設定リンク" readonly hidden>
+      </div>
       <div class="field-block">
         <span>Keepa APIキー</span>
         <p class="key-status" id="keepa-key-status">—</p>

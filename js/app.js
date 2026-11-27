@@ -9,7 +9,7 @@ import { extractModelNumber, matchesModel, variationEntries } from './model.js';
 import * as store from './store.js';
 
 // 直したらここを上げる。ヘッダーに出るので「更新したつもりで古いまま」に気づける
-export const APP_VERSION = '1.8.0';
+export const APP_VERSION = '1.9.0';
 
 const ASIN_RE = /^(B[0-9A-Z]{9}|\d{9}[\dX])$/i;
 
@@ -75,11 +75,30 @@ function init() {
   state.rangeDays = state.settings.rangeDays || 90;
 
   adoptGasUrlFromLink();
+  window.addEventListener('hashchange', () => {
+    if (adoptGasUrlFromLink()) {
+      if (!$('view-settings').hidden) fillSettingsForm();
+      checkSetup();
+      syncFromGas();
+    }
+  });
 
   buildCharts();
   bindScanView();
   bindResultView();
   bindSettingsView();
+  const density = $('candidate-density');
+  const applyDensity = () => {
+    const compact = state.settings.compactCandidates === true;
+    $('candidate-list').classList.toggle('is-compact', compact);
+    density.setAttribute('aria-pressed', String(compact));
+  };
+  applyDensity();
+  density.addEventListener('click', () => {
+    state.settings.compactCandidates = !state.settings.compactCandidates;
+    store.saveSettings(state.settings);
+    applyDensity();
+  });
   renderHistory();
   checkSetup();
   syncFromGas();
@@ -115,34 +134,40 @@ function effectiveKeepaKey() {
  * スキャナ側で入力するのはGASのURLだけで済む。
  */
 async function syncFromGas() {
-  if (!state.settings.gasUrl) return;
+  const url = state.settings.gasUrl;
+  if (!url) return;
   try {
-    const cfg = await fetchSharedConfig(state.settings.gasUrl);
+    const cfg = await fetchSharedConfig(url);
+    if (state.settings.gasUrl !== url) return;
     state.gasHasKeepaKey = cfg.keepaKeySet;
     state.gasVersion = cfg.gasVersion;
     state.gasError = '';
   } catch (e) {
+    if (state.settings.gasUrl !== url) return;
     state.gasError = String(e.message || e);
   }
   checkSetup();
   updateKeepaKeyStatus();
 }
 
-// 別の端末やPCから渡されたリンクにGASのURLが入っていたら、それを取り込む。
-//   https://…/asin-scanner/?gas=https%3A%2F%2Fscript.google.com%2F…%2Fexec
-// 取り込んだらアドレスバーからは消す（URLを見られてもGASのURLが残らないように）
+// 新しいリンクはフラグメントに接続先を入れる（PagesへのHTTP要求に含まれない）。
+// 以前の ?gas= リンクも取り込む。
 function adoptGasUrlFromLink() {
   try {
     const params = new URLSearchParams(location.search);
-    const gas = params.get('gas');
-    if (gas && /^https:\/\/script\.google\.com\//.test(gas)) {
-      state.settings.gasUrl = gas;
-      store.saveSettings(state.settings);
-    }
-    if (params.has('gas')) {
+    const fragment = new URLSearchParams(location.hash.slice(1));
+    const gas = fragment.get('gas') || params.get('gas');
+    if (params.has('gas') || fragment.has('gas')) {
       params.delete('gas');
       const rest = params.toString();
-      history.replaceState(null, '', location.pathname + (rest ? '?' + rest : ''));
+      history.replaceState(null, '', location.pathname + (rest ? '?' + rest : '') + (fragment.has('gas') ? '' : location.hash));
+    }
+    if (gas && /^https:\/\/script\.google\.com\//.test(gas)) {
+      state.settings.gasUrl = gas;
+      if (!store.saveSettings(state.settings)) {
+        $('transfer-import-note').hidden = false;
+      }
+      return true;
     }
   } catch (e) { /* 取り込めなくても手入力で使える */ }
 }
@@ -150,10 +175,9 @@ function adoptGasUrlFromLink() {
 // 設定が足りないときは、何が足りないかを最初の画面で言う
 function checkSetup() {
   const box = $('setup-warning');
+  $('profile-setup').hidden = Boolean(state.settings.gasUrl || effectiveKeepaKey());
   if (!state.settings.gasUrl) {
-    box.hidden = false;
-    box.innerHTML = '右上の⚙で<b>GASのウェブアプリURL</b>を入れてください。'
-      + 'KeepaはGAS経由で引くので、入力はこの1つだけです。';
+    box.hidden = true;
     return;
   }
   // 登録なしと分かったときだけ言う。まだ訊いていない(null)ときは黙る
@@ -240,6 +264,10 @@ function bindScanView() {
   });
 
   $('btn-settings').addEventListener('click', () => { fillSettingsForm(); showView('settings'); });
+  $('setup-manually').addEventListener('click', () => {
+    $('btn-settings').click();
+    $('set-gas').focus();
+  });
 }
 
 // USB/BluetoothのHIDバーコードリーダーはキー入力として届く。
@@ -480,6 +508,7 @@ function showCandidates(products, found) {
     $('candidates-hint').textContent = 'このJANに複数のASINが紐づいています。出品するものを選んでください。';
   }
   const ul = $('candidate-list');
+  $('candidates-title').textContent += `（${products.length}件）`;
   ul.innerHTML = '';
   for (const p of products) {
     // 候補1件 = 左に商品名と数字、右にKeepaのグラフ（狭い画面では縦に並ぶ）
@@ -1286,9 +1315,36 @@ function fillSettingsForm() {
   $('set-drops').value = s.minDrops30;
   $('set-sellers').value = s.maxCountNew;
   $('settings-saved').hidden = true;
+  refreshTransfer();
+}
+
+function refreshTransfer() {
+  const saved = store.loadSettings().gasUrl;
+  const deployment = /^https:\/\/script\.google\.com\/(?:a\/(?:macros\/)?[\w.-]+\/)?(?:macros\/)?(?:u\/\d+\/)?s\/[\w-]+\/exec\/?$/;
+  $('copy-setup-link').disabled = !deployment.test(saved) || saved !== $('set-gas').value.trim();
+  $('transfer-status').textContent = $('copy-setup-link').disabled ? '末尾が /exec のGASウェブアプリURLを入力して保存してください。' : '';
+  $('transfer-manual').hidden = true;
+  $('transfer-manual').value = '';
+}
+
+async function copySetupLink() {
+  const url = new URL(location.pathname, location.origin);
+  url.hash = new URLSearchParams({ gas: state.settings.gasUrl }).toString();
+  try {
+    await navigator.clipboard.writeText(url.href);
+    $('transfer-status').textContent = '設定用リンクをコピーしました。';
+  } catch {
+    const input = $('transfer-manual');
+    input.value = url.href;
+    input.hidden = false;
+    input.select();
+    $('transfer-status').textContent = '下のリンクを選択してコピーしてください。';
+  }
 }
 
 function bindSettingsView() {
+  $('set-gas').addEventListener('input', refreshTransfer);
+  $('copy-setup-link').addEventListener('click', copySetupLink);
   $('btn-settings-back').addEventListener('click', () => showView('scan'));
   $('form-settings').addEventListener('submit', (ev) => {
     ev.preventDefault();
@@ -1305,11 +1361,14 @@ function bindSettingsView() {
       minDrops30: Number($('set-drops').value) || 0,
       maxCountNew: Number($('set-sellers').value) || 0,
     };
-    store.saveSettings(state.settings);
+    const saved = store.saveSettings(state.settings);
+    if (saved) $('transfer-import-note').hidden = true;
+    $('settings-saved').textContent = saved ? '保存しました。' : 'このプロファイルに保存できませんでした。ブラウザの保存設定を確認してください。';
     $('settings-saved').hidden = false;
+    refreshTransfer();
     checkSetup();
     // GASのURLを入れ直したら、その場でKeepaキーを取りに行く
-    syncFromGas().then(fillSettingsForm);
+    syncFromGas();
   });
 }
 

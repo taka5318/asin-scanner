@@ -423,6 +423,15 @@ canvas { width: 100%; display: block; touch-action: pan-y; }
 
 /* ---------- 候補・読み込み ---------- */
 .candidate-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 10px; }
+.candidate-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; }
+.candidate-head h2 { margin: 0; }
+#candidate-density[aria-pressed="true"] { background: var(--text-primary); color: var(--surface-1); }
+#candidates-hint { color: var(--text-secondary); margin: 6px 0 10px; }
+.candidate-list.is-compact .candidate-body { display: block; }
+.candidate-list.is-compact .candidate-charts :is(.legend, canvas) { display: none; }
+.profile-transfer { margin: 16px 0; }
+#transfer-status { color: var(--text-secondary); margin: 4px 0; }
+#transfer-manual { width: 100%; }
 /* 候補1件ずつの枠。幅が足りれば「商品名と数字」の横にKeepaのグラフを並べる */
 .candidate {
   background: var(--plane); border: 1px solid var(--border); border-radius: 10px;
@@ -511,7 +520,13 @@ canvas { width: 100%; display: block; touch-action: pan-y; }
     grid-template-areas: "verdict verdict verdict" "a b c";
   }
   .col-c { display: flex; align-items: stretch; }
-  .candidate-list { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+
+/* 候補を比較する間は両端の余白だけを残す。グラフの目盛が読める幅で折り返す。 */
+@media (min-width: 600px) {
+  main:has(#view-result:not([hidden]) #candidates:not([hidden])) { max-width: none; }
+  .candidate-list { grid-template-columns: repeat(auto-fit, minmax(min(100%, 600px), 1fr)); }
+  .candidate-list.is-compact { grid-template-columns: repeat(auto-fit, minmax(min(100%, 320px), 1fr)); }
 }
 
 /* 設定画面: Keepaキーの取り込み状況 */
