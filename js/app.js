@@ -9,7 +9,7 @@ import { extractModelNumber, matchesModel, variationEntries } from './model.js';
 import * as store from './store.js';
 
 // 直したらここを上げる。ヘッダーに出るので「更新したつもりで古いまま」に気づける
-export const APP_VERSION = '1.10.0';
+export const APP_VERSION = '1.10.1';
 
 const ASIN_RE = /^(B[0-9A-Z]{9}|\d{9}[\dX])$/i;
 
@@ -584,13 +584,13 @@ function candidateCharts(p) {
   // 商品名検索ではカート価格を頼んでいない（選ぶと引き直して出す）
   const noCartData = p.current.buyBox === null && !p.series.buyBox.length;
   const priceSeries = [
-    { key: 'buyBox', label: 'カート', color: seriesColor(1), points: cut(p.series.buyBox),
+    { key: 'buyBox', label: 'カート', color: chartColor('cart'), points: cut(p.series.buyBox),
       emptyLabel: noCartData ? 'カート（選ぶと表示）' : '' },
-    { key: 'new', label: '新品', color: seriesColor(2), points: cut(p.series.newPrice) },
-    { key: 'amazon', label: 'Amazon', color: seriesColor(3), points: cut(p.series.amazon) },
+    { key: 'new', label: '新品', color: chartColor('new'), points: cut(p.series.newPrice) },
+    { key: 'amazon', label: 'Amazon', color: chartColor('amazon'), points: cut(p.series.amazon) },
   ];
   // カート（青）と並ぶので、ランキングは別の色にする
-  const rankSeries = [{ key: 'rank', label: 'ランキング', color: seriesColor(4), points: cut(p.series.rank) }];
+  const rankSeries = [{ key: 'rank', label: 'ランキング', color: chartColor('rank'), points: cut(p.series.rank) }];
 
   const box = document.createElement('div');
   box.className = 'candidate-charts';
@@ -627,9 +627,9 @@ function sellerChart(p, owner) {
   const since = state.rangeDays ? Date.now() - state.rangeDays * 86400000 : 0;
   const now = p.current.countNew;
   const series = [
-    { key: 'countNew', label: now === null ? '新品出品者' : `新品出品者 ${now}人`, color: seriesColor(1),
+    { key: 'countNew', label: now === null ? '新品出品者' : `新品出品者 ${now}人`, color: chartColor('new'),
       points: sliceSince(p.series.countNew, since) },
-    { key: 'countNewFba', label: 'うちFBA', color: seriesColor(1), dashed: true,
+    { key: 'countNewFba', label: 'うちFBA', color: chartColor('fba'), dashed: true,
       points: sliceSince(p.series.countNewFba, since) },
   ];
   const box = document.createElement('div');
@@ -1080,7 +1080,7 @@ function renderKaitori(result) {
 
   chartBox.hidden = false;
   historyNote.textContent = `${points.length}日分の最高買取価格`;
-  const color = seriesColor(4);
+  const color = chartColor('kaitori');
   state.charts.kaitori.setSeries([
     { key: 'kaitori', label: '買取最高値', color, points },
   ]);
@@ -1236,10 +1236,11 @@ function setRange(days) {
   drawCharts();   // 買取のグラフも drawCharts の中で描き直す
 }
 
-// 色そのものではなく var(--series-n) を渡す。凡例（CSS）もグラフ（描くたびに読む）も、
-// 画面の色を切り替えたときにその色へ付いてくる
-function seriesColor(n) {
-  return `var(--series-${n})`;
+// 線の色は意味ごとに固定（app.css の --c-*。カート＝青、新品＝赤紫、FBA＝青緑の破線、Amazon＝黄、
+// ランキング＝緑、買取＝紫）。どのグラフでも同じ色なので、見比べるときに迷わない。
+// 色そのものではなく var() を渡すので、凡例（CSS）もグラフ（描くたびに読む）も画面の色の切り替えに付いてくる
+function chartColor(name) {
+  return `var(--c-${name})`;
 }
 
 /* ============================ 画面の色 ============================ */
@@ -1325,23 +1326,23 @@ function drawCharts() {
 
   // keepa.comの3段（価格・ランキング・出品者数）と同じ中身。FBAは同じ色の破線で、元の線との関係が分かるように
   const priceSeries = [
-    { key: 'buyBox', label: 'カート価格', color: seriesColor(1), points: cut(p.series.buyBox) },
-    { key: 'new', label: '新品最安', color: seriesColor(2), points: cut(p.series.newPrice) },
-    { key: 'newFba', label: '新品FBA', color: seriesColor(2), dashed: true, points: cut(p.series.newFba) },
-    { key: 'amazon', label: 'Amazon本体', color: seriesColor(3), points: cut(p.series.amazon) },
+    { key: 'buyBox', label: 'カート価格', color: chartColor('cart'), points: cut(p.series.buyBox) },
+    { key: 'new', label: '新品最安', color: chartColor('new'), points: cut(p.series.newPrice) },
+    { key: 'newFba', label: '新品FBA', color: chartColor('fba'), dashed: true, points: cut(p.series.newFba) },
+    { key: 'amazon', label: 'Amazon本体', color: chartColor('amazon'), points: cut(p.series.amazon) },
   ];
   state.charts.price.setSeries(priceSeries);
   // 凡例は色だけに頼らないための保険。線が1本でも出しておく
   $('legend-price').innerHTML = legendHtml(priceSeries);
 
   const sellerSeries = [
-    { key: 'countNew', label: '新品（合計）', color: seriesColor(1), points: cut(p.series.countNew) },
-    { key: 'countNewFba', label: 'うちFBA', color: seriesColor(1), dashed: true, points: cut(p.series.countNewFba) },
+    { key: 'countNew', label: '新品（合計）', color: chartColor('new'), points: cut(p.series.countNew) },
+    { key: 'countNewFba', label: 'うちFBA', color: chartColor('fba'), dashed: true, points: cut(p.series.countNewFba) },
   ];
   state.charts.sellers.setSeries(sellerSeries);
   $('legend-sellers').innerHTML = legendHtml(sellerSeries);
   state.charts.rank.setSeries([
-    { key: 'rank', label: 'ランキング', color: seriesColor(1), points: cut(p.series.rank) },
+    { key: 'rank', label: 'ランキング', color: chartColor('rank'), points: cut(p.series.rank) },
   ]);
 
   if (state.kaitori) renderKaitori(state.kaitori);

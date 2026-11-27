@@ -4,7 +4,7 @@
 //  ・y軸は必ず1本だけ。単位の違うもの（価格・出品者数・ランキング）は
 //    同じ絵に重ねず、グラフを分けて縦に並べる。
 //  ・色はCSSカスタムプロパティから読むので、ダークモードは勝手に付いてくる。
-//    線の色も 'var(--series-1)' の形で渡せば、描くたびにその時の色に直す
+//    線の色も 'var(--c-cart)' の形で渡せば、描くたびにその時の色に直す
 //    （画面の色を切り替えたら draw() し直すだけでよい）。
 // =====================================================================
 
@@ -15,7 +15,7 @@ function cssVar(style, name, fallback) {
   return v || fallback;
 }
 
-// 'var(--series-1)' → その時の色。それ以外（#2a78d6 など）はそのまま
+// 'var(--c-cart)' → その時の色。それ以外（#2a78d6 など）はそのまま
 function resolveColor(style, color) {
   const m = /^var\((--[\w-]+)\)$/.exec(color || '');
   return m ? cssVar(style, m[1], '#888888') : color;
@@ -202,12 +202,14 @@ export class TimeChart {
     // --- 線本体 ---
     this.series.forEach((s, i) => {
       ctx.strokeStyle = colors[i];
-      ctx.lineWidth = 2;
-      ctx.lineJoin = 'round';
-      ctx.lineCap = 'round';
-      ctx.setLineDash(s.dashed ? [4, 4] : []);
+      // Keepaと同じく細い線で、値が変わるまで水平に保つ階段（カクカク）で描く。
+      // 斜めに結ぶと「いつ値が変わったか」が読めない
+      ctx.lineWidth = 1.25;
+      ctx.lineJoin = 'miter';
+      ctx.lineCap = 'butt';
+      ctx.setLineDash(s.dashed ? [6, 3] : []);   // 短いと点線に見えて色が分かりにくい
       ctx.beginPath();
-      tracePoints(ctx, s.points, xOf, yOf, 1 / dpr);
+      tracePoints(ctx, s.points, xOf, yOf, 1 / dpr, padL + plotW);
       ctx.stroke();
       ctx.setLineDash([]);
     });
@@ -216,15 +218,16 @@ export class TimeChart {
     this.series.forEach((s, i) => {
       const last = lastPoint(s.points);
       if (!last) return;
-      const x = Math.min(xOf(last.t), padL + plotW);
+      // 今も続いている値は右端まで線を伸ばしているので、点も右端に置く（在庫切れで終わった線は最後の点）
+      const x = s.points.at(-1) === last ? padL + plotW : Math.min(xOf(last.t), padL + plotW);
       const y = yOf(last.v);
       ctx.fillStyle = surface;
       ctx.beginPath();
-      ctx.arc(x, y, 4.5, 0, Math.PI * 2);
+      ctx.arc(x, y, 3.5, 0, Math.PI * 2);
       ctx.fill();
       ctx.fillStyle = colors[i];
       ctx.beginPath();
-      ctx.arc(x, y, 3, 0, Math.PI * 2);
+      ctx.arc(x, y, 2.5, 0, Math.PI * 2);
       ctx.fill();
     });
 
@@ -264,16 +267,23 @@ export class TimeChart {
 }
 
 /**
- * 折れ線の経路を作る。null の点で線を切る（在庫切れ期間）。
+ * 階段状の線の経路を作る。null の点で線を切る（在庫切れ期間）。endX を渡すと最後の値を右端まで伸ばす。
  * 全期間のランキングは数万点あり、1画素に何十点も重なる。画素の列ごとに
  * 「最初・最小・最大・最後」の点だけを結ぶと、見た目は同じまま線の数が画面幅の数倍で済む
  */
-export function tracePoints(ctx, points, xOf, yOf, colWidth) {
+export function tracePoints(ctx, points, xOf, yOf, colWidth, endX) {
   let pen = false;
   let col = NaN, n = 0;
+  let px = 0, py = 0;   // 直前に描いた点
   let fx, fy, lx, ly, loX, loY, loI, hiX, hiY, hiI, fI, lI;
+  // 階段: 次の点の時刻までは前の値のまま水平に進み、そこで縦に変わる（Keepaの絵と同じ）
   const to = (x, y) => {
-    if (pen) ctx.lineTo(x, y); else { ctx.moveTo(x, y); pen = true; }
+    if (!pen) { ctx.moveTo(x, y); pen = true; }
+    else {
+      if (x !== px) ctx.lineTo(x, py);
+      if (y !== py) ctx.lineTo(x, y);
+    }
+    px = x; py = y;
   };
   const flush = () => {
     if (!n) return;
@@ -288,7 +298,8 @@ export function tracePoints(ctx, points, xOf, yOf, colWidth) {
   };
   for (let i = 0; i < points.length; i++) {
     const p = points[i];
-    if (p.v === null) { flush(); pen = false; col = NaN; continue; }
+    // 在庫切れ（null）になった時刻まで前の値を伸ばしてから線を切る
+    if (p.v === null) { flush(); if (pen) to(xOf(p.t), py); pen = false; col = NaN; continue; }
     const x = xOf(p.t), y = yOf(p.v);
     const c = Math.floor(x / colWidth);
     if (c !== col) { flush(); col = c; }
@@ -298,6 +309,8 @@ export function tracePoints(ctx, points, xOf, yOf, colWidth) {
     lx = x; ly = y; lI = i; n++;
   }
   flush();
+  // 最後の値は今も続いているので、右端まで伸ばす
+  if (pen && endX !== undefined && endX > px) ctx.lineTo(endX, py);
 }
 
 function lastPoint(points) {

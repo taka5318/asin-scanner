@@ -18,7 +18,17 @@
   --series-1: #2a78d6;   /* カート価格 */
   --series-2: #eb6834;   /* 新品最安 */
   --series-3: #1baf7a;   /* Amazon本体 */
-  --series-4: #7a4dcc;   /* 買取最高値 */
+  --series-4: #7a4dcc;
+
+  /* グラフの線の色。意味ごとに固定し、どのグラフでも同じ色にする（カート＝青、新品＝赤紫…）。
+     価格のグラフは4本が同時に重なるので、4色どうしを色覚の違いも含めて検証済み
+     （data-viz の validate_palette.js、--pairs all）。新品FBA・うちFBA は破線でも区別する */
+  --c-cart: #257de0;     /* カート価格 */
+  --c-new: #d9467e;      /* 新品・新品出品者 */
+  --c-fba: #00b894;      /* 新品FBA・うちFBA（破線） */
+  --c-amazon: #e89a00;   /* Amazon本体 */
+  --c-rank: #008a17;     /* ランキング（1本だけのグラフ） */
+  --c-kaitori: #6a4ce2;  /* 買取最高値（1本だけのグラフ） */
 
   --good: #0ca30c;
   --warning: #fab219;
@@ -49,6 +59,13 @@
   --series-2: #d95926;
   --series-3: #199e70;
   --series-4: #a47bea;
+
+  --c-cart: #338ced;
+  --c-new: #f0607a;
+  --c-fba: #00a888;
+  --c-amazon: #d28e05;
+  --c-rank: #0aac23;
+  --c-kaitori: #9887ef;
 
   --good-wash: #122512;
   --warning-wash: #2a2310;
@@ -372,8 +389,9 @@ canvas { width: 100%; display: block; touch-action: pan-y; }
 
 .legend { display: flex; flex-wrap: wrap; gap: 10px; margin-bottom: 6px; font-size: 12px; color: var(--text-secondary); }
 .legend span { display: inline-flex; align-items: center; gap: 5px; }
-.legend i { width: 12px; height: 3px; border-radius: 2px; display: inline-block; }
-.legend i.is-dashed { height: 0; border-top: 2px dashed; border-radius: 0; background: none; }
+/* 凡例の色見本は線より太く長めに（細いと色が見分けにくい） */
+.legend i { width: 18px; height: 4px; border-radius: 2px; display: inline-block; vertical-align: middle; }
+.legend i.is-dashed { height: 0; border-top: 3px dashed; border-radius: 0; background: none; }
 .legend .is-empty { color: var(--text-muted); }
 .legend .is-empty i { opacity: 0.35; }
 
