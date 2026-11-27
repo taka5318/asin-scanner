@@ -20,6 +20,7 @@ export const DEFAULT_SETTINGS = {
   defaultOtherCost: 0,      // 送料・梱包などの既定値
   rangeDays: 90,
   compactCandidates: false,
+  theme: 'auto',            // 画面の色: auto=端末に合わせる / light=通常 / dark=ダーク
   minMarginPct: 15,
   minProfitYen: 300,
   minDrops30: 3,

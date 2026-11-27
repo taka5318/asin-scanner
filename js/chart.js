@@ -4,13 +4,21 @@
 //  ・y軸は必ず1本だけ。単位の違うもの（価格・出品者数・ランキング）は
 //    同じ絵に重ねず、グラフを分けて縦に並べる。
 //  ・色はCSSカスタムプロパティから読むので、ダークモードは勝手に付いてくる。
+//    線の色も 'var(--series-1)' の形で渡せば、描くたびにその時の色に直す
+//    （画面の色を切り替えたら draw() し直すだけでよい）。
 // =====================================================================
 
 const DPR = () => Math.min(window.devicePixelRatio || 1, 2);
 
-function cssVar(el, name, fallback) {
-  const v = getComputedStyle(el).getPropertyValue(name).trim();
+function cssVar(style, name, fallback) {
+  const v = style.getPropertyValue(name).trim();
   return v || fallback;
+}
+
+// 'var(--series-1)' → その時の色。それ以外（#2a78d6 など）はそのまま
+function resolveColor(style, color) {
+  const m = /^var\((--[\w-]+)\)$/.exec(color || '');
+  return m ? cssVar(style, m[1], '#888888') : color;
 }
 
 export class TimeChart {
@@ -70,7 +78,10 @@ export class TimeChart {
       let lastW = 0;
       this.observer = new ResizeObserver((entries) => {
         const w = Math.round(entries[0].contentRect.width);
-        if (w > 0 && w !== lastW) { lastW = w; this.draw(); }
+        // 隠れたら幅を忘れる。隠れている間の描き直し（データ・画面の色の変更）は飛ばしているので、
+        // 同じ幅で出てきたときも描き直す
+        if (!w) { lastW = 0; return; }
+        if (w !== lastW) { lastW = w; this.draw(); }
       });
       this.observer.observe(this.canvas);
     } else {
@@ -127,10 +138,12 @@ export class TimeChart {
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     ctx.clearRect(0, 0, w, h);
 
-    const ink = cssVar(c, '--text-muted', '#898781');
-    const grid = cssVar(c, '--grid', '#e1e0d9');
-    const axis = cssVar(c, '--axis', '#c3c2b7');
-    const surface = cssVar(c, '--surface-1', '#fcfcfb');
+    const style = getComputedStyle(c);
+    const ink = cssVar(style, '--text-muted', '#898781');
+    const grid = cssVar(style, '--grid', '#e1e0d9');
+    const axis = cssVar(style, '--axis', '#c3c2b7');
+    const surface = cssVar(style, '--surface-1', '#fcfcfb');
+    const colors = this.series.map((s) => resolveColor(style, s.color));
 
     const b = this._bounds();
     if (!b) {
@@ -187,8 +200,8 @@ export class TimeChart {
     ctx.fillText(fmtDate(b.tMax), padL + plotW, padT + plotH + 5);
 
     // --- 線本体 ---
-    for (const s of this.series) {
-      ctx.strokeStyle = s.color;
+    this.series.forEach((s, i) => {
+      ctx.strokeStyle = colors[i];
       ctx.lineWidth = 2;
       ctx.lineJoin = 'round';
       ctx.lineCap = 'round';
@@ -197,23 +210,23 @@ export class TimeChart {
       tracePoints(ctx, s.points, xOf, yOf, 1 / dpr);
       ctx.stroke();
       ctx.setLineDash([]);
-    }
+    });
 
     // --- 最新値を線の右端に直接書く（凡例と色だけに頼らないため） ---
-    for (const s of this.series) {
+    this.series.forEach((s, i) => {
       const last = lastPoint(s.points);
-      if (!last) continue;
+      if (!last) return;
       const x = Math.min(xOf(last.t), padL + plotW);
       const y = yOf(last.v);
       ctx.fillStyle = surface;
       ctx.beginPath();
       ctx.arc(x, y, 4.5, 0, Math.PI * 2);
       ctx.fill();
-      ctx.fillStyle = s.color;
+      ctx.fillStyle = colors[i];
       ctx.beginPath();
       ctx.arc(x, y, 3, 0, Math.PI * 2);
       ctx.fill();
-    }
+    });
 
     // --- ホバー（十字線＋吹き出し） ---
     if (this.hover !== null && this.tooltip) {
@@ -229,7 +242,7 @@ export class TimeChart {
       ctx.setLineDash([]);
 
       const rows = [];
-      for (const s of this.series) {
+      this.series.forEach((s, i) => {
         const p = valueAt(s.points, t);
         rows.push(`<span class="tt-key"><i style="background:${s.color}"></i>${s.label}</span>`
           + `<span class="tt-val">${p === null ? '—' : this.opts.format(p)}</span>`);
@@ -237,10 +250,10 @@ export class TimeChart {
           const y = yOf(p);
           ctx.fillStyle = surface;
           ctx.beginPath(); ctx.arc(hx, y, 5.5, 0, Math.PI * 2); ctx.fill();
-          ctx.fillStyle = s.color;
+          ctx.fillStyle = colors[i];
           ctx.beginPath(); ctx.arc(hx, y, 3.5, 0, Math.PI * 2); ctx.fill();
         }
-      }
+      });
       this.tooltip.innerHTML = `<div class="tt-date">${fmtDate(t, true)}</div>${rows.join('')}`;
       this.tooltip.hidden = false;
       const tw = this.tooltip.offsetWidth || 140;

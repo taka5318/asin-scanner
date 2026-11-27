@@ -109,7 +109,7 @@ export function presenceRate(series, days, now = Date.now()) {
  */
 export function averageSummary(p, now = Date.now()) {
   const avg = (series, days, official) => official ?? windowAverage(series, days, now);
-  const row = (key, series) => ({
+  const row = (key, series = []) => ({
     current: p.current[key],
     d7: avg(series, 7, null),
     d30: avg(series, 30, p.avg30[key]),
@@ -121,6 +121,7 @@ export function averageSummary(p, now = Date.now()) {
   return {
     rank: row('rank', p.series.rank),
     buyBox: row('buyBox', p.series.buyBox),
+    newPrice: row('newPrice', p.series.newPrice),
     countNew: row('countNew', p.series.countNew),
     amazon: {
       current: p.current.amazon,
@@ -241,7 +242,9 @@ function firstNumber(list) {
  * （Keepa APIキーをGAS側に置いておけば、スマホにキーを持たせずに済む）
  */
 export async function fetchProducts(query, opts) {
-  const { apiKey, gasUrl, preferProxy, offers } = opts || {};
+  // buybox は1件2トークン、rating は古いと1トークン余計にかかる。
+  // バリエーションをまとめて引くときは外して、1件1トークンに抑える
+  const { apiKey, gasUrl, preferProxy, offers, buybox = true, rating = true } = opts || {};
   const params = {
     domain: String(KEEPA_DOMAIN_JP),
     stats: '180',
@@ -251,8 +254,8 @@ export async function fetchProducts(query, opts) {
     params.type = 'product';
     params.term = query.term;
   } else {
-    params.buybox = '1';
-    params.rating = '1';
+    if (buybox) params.buybox = '1';
+    if (rating) params.rating = '1';
     if (offers) params.offers = '20';
     if (query.code) params.code = query.code;
     if (query.asin) params.asin = query.asin;

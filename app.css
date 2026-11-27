@@ -32,27 +32,27 @@
   --gap: 12px;
 }
 
-@media (prefers-color-scheme: dark) {
-  :root:where(:not([data-theme="light"])) {
-    color-scheme: dark;
-    --surface-1: #1a1a19;
-    --plane: #0d0d0d;
-    --text-primary: #ffffff;
-    --text-secondary: #c3c2b7;
-    --text-muted: #898781;
-    --grid: #2c2c2a;
-    --axis: #383835;
-    --border: rgba(255, 255, 255, 0.10);
+/* ダーク。端末の色の設定は index.html の最初のスクリプトと app.js が見て data-theme に入れる。
+   色をここ1か所にしておけば、設定で「通常／ダーク」を選んだときも同じ色になる */
+:root[data-theme="dark"] {
+  color-scheme: dark;
+  --surface-1: #1a1a19;
+  --plane: #0d0d0d;
+  --text-primary: #ffffff;
+  --text-secondary: #c3c2b7;
+  --text-muted: #898781;
+  --grid: #2c2c2a;
+  --axis: #383835;
+  --border: rgba(255, 255, 255, 0.10);
 
-    --series-1: #3987e5;
-    --series-2: #d95926;
-    --series-3: #199e70;
-    --series-4: #a47bea;
+  --series-1: #3987e5;
+  --series-2: #d95926;
+  --series-3: #199e70;
+  --series-4: #a47bea;
 
-    --good-wash: #122512;
-    --warning-wash: #2a2310;
-    --critical-wash: #2b1414;
-  }
+  --good-wash: #122512;
+  --warning-wash: #2a2310;
+  --critical-wash: #2b1414;
 }
 
 * { box-sizing: border-box; }
@@ -86,6 +86,8 @@ body {
   border-bottom: 1px solid var(--border);
 }
 .brand { display: flex; align-items: baseline; gap: 8px; }
+.topbar-actions { display: flex; gap: 6px; flex: none; }
+#btn-theme[aria-pressed="true"] { background: var(--text-primary); color: var(--surface-1); }
 .brand-mark { color: var(--series-1); letter-spacing: -1px; font-size: 14px; }
 .brand-name { font-weight: 700; font-size: 16px; }
 /* 「更新したつもりで古いまま」を一目で気づけるよう、版数は常に出す */
@@ -175,7 +177,9 @@ main {
 /* Keepa公式グラフ。画像なので幅に合わせて縮め、暗所でも白飛びしないよう少し落とす */
 .keepa-shot a { display: block; }
 .keepa-shot img { width: 100%; height: auto; border-radius: 6px; background: #fff; }
-@media (prefers-color-scheme: dark) { .keepa-shot img { filter: brightness(0.88); } }
+/* ダークのときは Keepa の画像も黒地にする（明るい灰色の画像だけ浮いて眩しいため）。
+   色を反転してから色相を180度回すと、線の色はほぼそのままで背景と文字だけ入れ替わる */
+:root[data-theme="dark"] .keepa-shot img { filter: invert(1) hue-rotate(180deg) brightness(1.05); }
 
 .notice-warn { background: var(--warning-wash); border: 1px solid var(--warning); }
 /* 確定情報の断り書き（Amazonカタログで一致したとき）。警告ではないので緑側 */
@@ -247,7 +251,7 @@ main {
 .manual-row { display: flex; gap: 8px; }
 .manual-row input { flex: 1; min-width: 0; }
 
-input[type="text"], input[type="number"], input[type="url"], input[type="password"] {
+input[type="text"], input[type="number"], input[type="url"], input[type="password"], select {
   font: inherit;
   padding: 11px 12px;
   border: 1px solid var(--border);
@@ -429,6 +433,7 @@ canvas { width: 100%; display: block; touch-action: pan-y; }
 #candidates-hint { color: var(--text-secondary); margin: 6px 0 10px; }
 .candidate-list.is-compact .candidate-body { display: block; }
 .candidate-list.is-compact .candidate-charts :is(.legend, canvas) { display: none; }
+.candidate-list.is-compact .avg-table.compact { display: none; }
 .profile-transfer { margin: 16px 0; }
 #transfer-status { color: var(--text-secondary); margin: 4px 0; }
 #transfer-manual { width: 100%; }
@@ -456,6 +461,26 @@ canvas { width: 100%; display: block; touch-action: pan-y; }
 .candidate-charts .legend { margin-bottom: 2px; font-size: 11.5px; gap: 8px; }
 .candidate-charts canvas + canvas { margin-top: 2px; }
 .keepa-open { display: inline-block; margin-top: 4px; font-size: 12px; color: var(--series-1); }
+.seller-chart { margin-top: 6px; }
+.seller-chart .legend { margin-bottom: 2px; font-size: 11.5px; gap: 8px; }
+
+/* 候補・バリエーションの「手残り／利益」。仕入値を入れると利益・率・ROIになる */
+.cand-cost { margin: 10px 0 12px; max-width: 360px; }
+.money-row {
+  display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 8px; margin: 8px 0 0;
+  padding: 7px 10px; border-radius: 8px; border: 1px solid var(--border); background: var(--surface-1);
+}
+.money-row .money-main { font-size: 15px; }
+.money-row small { flex-basis: 100%; color: var(--text-muted); font-size: 11.5px; }
+.money-row.is-good { border-color: var(--good); background: var(--good-wash); }
+.money-row.is-good .money-main { color: var(--good); }
+.money-row.is-critical { border-color: var(--critical); background: var(--critical-wash); }
+.money-row.is-critical .money-main { color: var(--critical); }
+.money-chip { font-size: 12px; padding: 1px 8px; border-radius: 999px; border: 1px solid var(--border); background: var(--surface-1); }
+.avg-table.compact { margin-top: 6px; font-size: 12px; }
+.avg-table.compact th, .avg-table.compact td { padding: 4px 2px; }
+.variant-data { margin-top: 4px; }
+.variant-actions { margin-top: 4px; }
 .candidate-actions { display: flex; flex-wrap: wrap; gap: 6px; margin: 8px 0 2px; }
 .candidate-actions .pill { color: var(--series-1); border-color: var(--series-1); }
 .model-explorer { margin-top: 16px; padding-top: 14px; border-top: 1px solid var(--border); scroll-margin-top: 64px; }

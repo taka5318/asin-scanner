@@ -9,7 +9,7 @@ import { extractModelNumber, matchesModel, variationEntries } from './model.js';
 import * as store from './store.js';
 
 // 直したらここを上げる。ヘッダーに出るので「更新したつもりで古いまま」に気づける
-export const APP_VERSION = '1.9.0';
+export const APP_VERSION = '1.10.0';
 
 const ASIN_RE = /^(B[0-9A-Z]{9}|\d{9}[\dX])$/i;
 
@@ -47,7 +47,14 @@ const state = {
   lookupRequest: 0,
   productRequest: 0,
   candidateCharts: [],   // 候補一覧の小さいグラフ。一覧を作り直すときに片付ける
+  explorerCharts: [],    // 型番検索・バリエーションの小さいグラフ。開き直すときに片付ける
 };
+
+// 引いたことのある商品。バリエーション一覧を開き直しても、同じASINでトークンを使わない
+const productCache = new Map();
+function rememberProducts(products) {
+  for (const p of products || []) if (p && p.asin) productCache.set(p.asin, p);
+}
 
 // 新しい版が届いたが、入力の途中なので読み直しを待っている
 let reloadWhenIdle = false;
@@ -83,6 +90,7 @@ function init() {
     }
   });
 
+  bindTheme();
   buildCharts();
   bindScanView();
   bindResultView();
@@ -413,9 +421,11 @@ async function lookup(query) {
   if (KAITORI_JAN.test(jan)) prefetch('kaitori', jan, () => fetchKaitoriHistory(jan, gasUrl));
   if (query.asin) prefetch('restriction', query.asin, () => fetchRestriction(query.asin, gasUrl));
 
+  $('cand-cost').value = '';   // 候補共通の仕入値は、別の商品を読んだら消す
   try {
     const { products } = await fetchProducts(query, keepaOpts());
     if (request !== state.lookupRequest) return;   // 待っている間に次の商品を読んだ
+    rememberProducts(products);
 
     if (products.length === 0) {
       // JANがKeepaに無い商品は珍しくないので、商品名から探し直す
@@ -492,8 +502,11 @@ async function lookupByName(code, request) {
 
 function showCandidates(products, found) {
   state.explorerRequest++;
+  rememberProducts(products);
   state.candidateCharts.forEach((chart) => chart.destroy());
   state.candidateCharts = [];
+  state.explorerCharts.forEach((chart) => chart.destroy());
+  state.explorerCharts = [];
   $('model-explorer').hidden = true;
   $('model-graph-list').replaceChildren();
   $('model-explorer').querySelectorAll('.btn-more').forEach((button) => button.remove());
@@ -536,7 +549,7 @@ function showCandidates(products, found) {
     content.append(title, document.createElement('br'), meta);
     btn.appendChild(content);
     btn.addEventListener('click', () => selectCandidate(p));
-    info.append(btn, candidateStats(p));
+    info.append(btn, candidateStats(p), moneyRow(p), compactTable(p));
     const model = found ? extractModelNumber(p, found.name) : '';
     const hasVariants = hasVariationsHint(p);
     if (model || hasVariants) {
@@ -598,7 +611,7 @@ function candidateCharts(p) {
   link.target = '_blank';
   link.rel = 'noopener noreferrer';
   link.textContent = 'Keepaで開く';
-  box.append(legend, priceCanvas, rankCanvas, link);
+  box.append(legend, priceCanvas, rankCanvas, sellerChart(p, state.candidateCharts), link);
 
   const price = new TimeChart(priceCanvas, { format: (v) => '¥' + Math.round(v).toLocaleString('ja-JP'), minHeight: 0 });
   const rank = new TimeChart(rankCanvas, { format: (v) => '#' + Math.round(v).toLocaleString('ja-JP'), invertY: true, minHeight: 0 });
@@ -606,6 +619,87 @@ function candidateCharts(p) {
   rank.setSeries(rankSeries);
   state.candidateCharts.push(price, rank);
   return box;
+}
+
+// 新品出品者数の推移（うちFBAは破線）。仕入れキャプチャの候補カードと同じく、
+// 増えてきている＝価格競争が始まりそう、を見るためのもの。描いたグラフは owner に入れて後で片付ける
+function sellerChart(p, owner) {
+  const since = state.rangeDays ? Date.now() - state.rangeDays * 86400000 : 0;
+  const now = p.current.countNew;
+  const series = [
+    { key: 'countNew', label: now === null ? '新品出品者' : `新品出品者 ${now}人`, color: seriesColor(1),
+      points: sliceSince(p.series.countNew, since) },
+    { key: 'countNewFba', label: 'うちFBA', color: seriesColor(1), dashed: true,
+      points: sliceSince(p.series.countNewFba, since) },
+  ];
+  const box = document.createElement('div');
+  box.className = 'seller-chart';
+  const legend = document.createElement('div');
+  legend.className = 'legend';
+  legend.innerHTML = legendHtml(series);
+  const canvas = document.createElement('canvas');
+  canvas.height = 80;
+  canvas.setAttribute('aria-label', `${p.title || p.asin} の新品出品者数の推移`);
+  box.append(legend, canvas);
+  const chart = new TimeChart(canvas, { format: (v) => Math.round(v) + '人', minHeight: 0 });
+  chart.setSeries(series);
+  owner.push(chart);
+  return box;
+}
+
+// 手残り（カートが無ければ新品の値段で計算）。候補の上の「仕入値」を入れると、利益・率・ROIを出す
+function moneyRow(p) {
+  const row = document.createElement('div');
+  row.className = 'money-row';
+  row.dataset.asin = p.asin;
+  renderMoney(row, p);
+  return row;
+}
+
+function renderMoney(row, p) {
+  const price = p.current.buyBox ?? p.current.newPrice;
+  if (!price) {
+    row.className = 'money-row';
+    row.textContent = '売れている値段が分からないので、手残りを計算できません';
+    return;
+  }
+  const cost = Number($('cand-cost').value) || 0;
+  const f = calcProfit({
+    price, cost,
+    otherCost: state.settings.defaultOtherCost || 0,
+    referralPercent: p.referralPercent ?? 0,
+    fbaFee: p.fbaFee ?? 0,
+    includeReferralTax: state.settings.includeReferralTax !== false,
+  });
+  const priceText = `${p.current.buyBox ? 'カート' : '新品'}${yen(price)}`;
+  const feeGap = p.referralPercent === null || p.fbaFee === null ? '（手数料の一部が分からない）' : '';
+  if (cost) {
+    const tone = f.profit > 0 ? 'good' : 'critical';
+    row.className = 'money-row is-' + tone;
+    row.innerHTML = `<strong class="money-main">利益 ${yen(f.profit)}</strong>`
+      + `<span class="money-chip">率 ${f.marginPct === null ? '—' : f.marginPct.toFixed(1) + '%'}</span>`
+      + `<span class="money-chip">ROI ${f.roiPct === null ? '—' : f.roiPct.toFixed(0) + '%'}</span>`
+      + `<small>${priceText} − 手数料等${yen(f.totalFee)} − 仕入${yen(cost)}${feeGap}</small>`;
+  } else {
+    row.className = 'money-row';
+    row.innerHTML = `<strong class="money-main">手残り ${yen(f.net)}</strong>`
+      + `<small>${priceText} − 手数料等${yen(f.totalFee)}${feeGap}。上の「仕入値」を入れると利益を出します</small>`;
+  }
+}
+
+function refreshMoneyRows() {
+  document.querySelectorAll('.money-row[data-asin]').forEach((row) => {
+    const p = productCache.get(row.dataset.asin);
+    if (p) renderMoney(row, p);
+  });
+}
+
+function compactTable(p) {
+  const table = document.createElement('table');
+  table.className = 'avg-table compact';
+  table.setAttribute('aria-label', `${p.title || p.asin} の現在と平均`);
+  table.innerHTML = averageTableHtml(p, { compact: true });
+  return table;
 }
 
 // 商品名検索の候補はカート価格を持っていない（検索でカートまで頼むと、1件ごとに2トークン余計にかかる）。
@@ -620,6 +714,7 @@ async function selectCandidate(p) {
     $('loading-text').textContent = 'カート価格をKeepaで確認中…';
     try {
       const { products } = await fetchProducts({ asin: p.asin }, keepaOpts());
+      rememberProducts(products);
       product = products.find((x) => x.asin === p.asin) || p;
     } catch (e) { /* 引き直せなくても、検索で取れた分で表示する */ }
     if (request !== state.lookupRequest) return;   // 待っている間に戻った・次を読んだ
@@ -665,6 +760,8 @@ function variationButton(product) {
 }
 
 function openExplorer(title, status) {
+  state.explorerCharts.forEach((chart) => chart.destroy());
+  state.explorerCharts = [];
   const panel = $('model-explorer');
   panel.querySelectorAll('.btn-more').forEach((button) => button.remove());
   $('model-explorer-title').textContent = title;
@@ -679,8 +776,9 @@ function openExplorer(title, status) {
 // 売れ筋ランキング(salesrank)は頼まないと描かれない。中古は新品の仕入れ判断に使わないので消す。
 // 名前はKeepaのグラフ画像APIと同じ（amazon / new / used / bb / salesrank）
 function graphImageUrl(asin) {
+  // domain は数字の5（日本）。'co.jp' だと価格は描くがランキングを描かなかった（仕入れキャプチャは5で描けている）
   return 'https://graph.keepa.com/pricehistory.png?' + new URLSearchParams({
-    asin, domain: 'co.jp', range: String(state.rangeDays || 365),
+    asin, domain: '5', range: String(state.rangeDays || 365),
     amazon: '1', new: '1', used: '0', bb: '1', salesrank: '1',
     width: '600', height: '250',
   });
@@ -709,6 +807,11 @@ function keepaFigure(asin, title) {
   return figure;
 }
 
+/**
+ * 型番検索・バリエーションの比較カード。仕入れキャプチャのASIN候補と同じくらいの情報:
+ * Keepaのグラフ（ランキング・カート・新品・Amazon）・新品出品者数の推移・手残り（仕入値を入れれば利益）・
+ * 現在／30日／90日の表。バリエーションはASINしか分からないので、数字は後から fill() で入れる
+ */
 function graphCard({ asin, title, subtitle, product }) {
   const card = document.createElement('article');
   card.className = 'model-graph-card';
@@ -717,17 +820,52 @@ function graphCard({ asin, title, subtitle, product }) {
   const meta = document.createElement('p');
   meta.className = 'hint';
   meta.textContent = [asin, subtitle].filter(Boolean).join(' · ');
-  card.append(heading, meta, keepaFigure(asin, title));
-  if (product) {
+  const data = document.createElement('div');
+  data.className = 'variant-data';
+  const actions = document.createElement('div');
+  actions.className = 'variant-actions';
+  card.append(heading, meta, keepaFigure(asin, title), data, actions);
+  card.setStatus = (text) => {
+    const status = document.createElement('p');
+    status.className = 'hint';
+    status.textContent = text;
+    data.replaceChildren(status);
+  };
+  card.fill = (p) => {
+    data.replaceChildren(sellerChart(p, state.explorerCharts), moneyRow(p), compactTable(p));
     const detail = document.createElement('button');
     detail.type = 'button';
     detail.className = 'pill';
     detail.textContent = 'この商品の詳細を見る';
-    detail.addEventListener('click', () => selectCandidate(product));
-    card.appendChild(detail);
-    if (hasVariationsHint(product)) card.appendChild(variationButton(product));
-  }
+    detail.addEventListener('click', () => selectCandidate(p));
+    actions.replaceChildren(detail);
+    if (hasVariationsHint(p)) actions.appendChild(variationButton(p));
+  };
+  if (product) card.fill(product);
   return card;
+}
+
+// バリエーションの数字をまとめて1回で引く（カートと評価は頼まないので1件1トークン）。
+// 引いたことのあるASINは引き直さない
+async function fillVariantCards(cards, asins, request) {
+  const missing = asins.filter((asin) => !productCache.has(asin));
+  let failure = '';
+  if (missing.length) {
+    cards.forEach((card, i) => { if (!productCache.has(asins[i])) card.setStatus(`Keepaの数字を取得中…（${missing.length}件・1件1トークン）`); });
+    try {
+      const { products } = await fetchProducts({ asin: missing.join(',') },
+        { ...keepaOpts(), buybox: false, rating: false, offers: false });
+      rememberProducts(products);
+    } catch (error) {
+      failure = String(error.message || error);
+    }
+    if (request !== state.explorerRequest) return;
+  }
+  cards.forEach((card, i) => {
+    const p = productCache.get(asins[i]);
+    if (p) card.fill(p);
+    else card.setStatus(failure ? `数字を取得できませんでした（${failure}）。グラフだけ表示しています` : 'Keepaにこの商品の数字がありませんでした');
+  });
 }
 
 async function searchByModel(model, source) {
@@ -736,6 +874,7 @@ async function searchByModel(model, source) {
   try {
     const { products } = await fetchProducts({ term: model }, keepaOpts());
     if (request !== state.explorerRequest) return;
+    rememberProducts(products);
     const matched = products.filter((p) => matchesModel(p, model));
     if (!matched.length) {
       $('model-explorer-status').textContent = '型番が一致する検索結果はありませんでした。元の候補のグラフを表示します。JAN・型番との一致は未確認です。';
@@ -765,11 +904,17 @@ async function showVariations(product) {
   try {
     if (entries.length < 2) {
       const parentAsin = ASIN_RE.test(product.parentAsin || '') ? product.parentAsin : product.asin;
-      // 明示的に一覧を開いた時だけlive offersを使い、親の最新バリエーションを取得する。
-      const response = await fetchProducts({ asin: parentAsin }, { ...keepaOpts(), offers: true });
-      if (request !== state.explorerRequest) return;
-      const parent = response.products.find((p) => p.asin === parentAsin);
-      entries = variationEntries(parent && parent.raw.variations);
+      // 開き直したときは、この画面で一度引いた親の一覧を使う（トークンを使わない）
+      const cached = productCache.get(parentAsin);
+      entries = variationEntries(cached && cached.raw.variations);
+      if (entries.length < 2) {
+        // 明示的に一覧を開いた時だけlive offersを使い、親の最新バリエーションを取得する。
+        const response = await fetchProducts({ asin: parentAsin }, { ...keepaOpts(), offers: true });
+        if (request !== state.explorerRequest) return;
+        rememberProducts(response.products);
+        const parent = response.products.find((p) => p.asin === parentAsin);
+        entries = variationEntries(parent && parent.raw.variations);
+      }
     }
     if (request !== state.explorerRequest) return;
     if (entries.length < 2) {
@@ -783,12 +928,16 @@ async function showVariations(product) {
     more.type = 'button';
     more.className = 'btn btn-ghost btn-more';
     const appendBatch = () => {
-      for (const entry of entries.slice(shown, shown + 20)) {
-        list.appendChild(graphCard({ asin: entry.asin, title: entry.label || 'バリエーション', subtitle: entry.label ? '' : product.title }));
-      }
+      const batch = entries.slice(shown, shown + 20);
+      const cards = batch.map((entry) => {
+        const card = graphCard({ asin: entry.asin, title: entry.label || 'バリエーション', subtitle: entry.label ? '' : product.title });
+        list.appendChild(card);
+        return card;
+      });
       shown = Math.min(shown + 20, entries.length);
       more.textContent = `さらに表示（${shown}/${entries.length}件）`;
       more.hidden = shown >= entries.length;
+      fillVariantCards(cards, batch.map((entry) => entry.asin), request);
     };
     more.addEventListener('click', appendBatch);
     appendBatch();
@@ -830,6 +979,8 @@ async function showProduct(product) {
   $('loading').hidden = true;
   $('result').hidden = false;
   renderProduct(product);
+  // 候補の上で入れた仕入値は、選んだ商品の利益計算にもそのまま使う
+  if ($('cand-cost').value) $('in-cost').value = $('cand-cost').value;
   loadKaitoriHistory(state.jan);
 
   state.restriction = { status: '?', code: 'PENDING', message: '確認中' };
@@ -955,24 +1106,35 @@ function renderStats(p) {
 
 // ランキング・カート価格・新品出品者・Amazon本体の「現在／7日／30日／90日」
 function renderAverageTable(p) {
+  $('avg-table').innerHTML = averageTableHtml(p);
+}
+
+/**
+ * ランキング・カート価格・新品出品者・Amazon本体の「現在／平均」の表。
+ * compact は候補カード用（現在／30日／90日）。カートを取っていない候補は新品の値段で並べる
+ */
+function averageTableHtml(p, { compact = false } = {}) {
   const a = averageSummary(p);
   const rank = (v) => (v === null || v === undefined ? '—' : '#' + num(Math.round(v)));
   const people = (v) => (v === null || v === undefined ? '—' : `${Math.round(v * 10) / 10}人`);
   const rate = (v) => (v === null || v === undefined ? '—' : `${Math.round(v)}%`);
+  const cols = compact ? ['d30', 'd90'] : ['d7', 'd30', 'd90'];
+  const heads = compact ? { d30: '30日', d90: '90日' } : { d7: '7日平均', d30: '30日平均', d90: '90日平均' };
   const cell = (text, tone, now) => `<td class="${[now ? 'now' : '', tone ? 'is-' + tone : ''].join(' ').trim()}">${text}</td>`;
   const row = (label, r, fmt, nowText, nowTone) => `<tr><th scope="row">${label}</th>`
     + cell(nowText ?? fmt(r.current), nowTone, true)
-    + cell(fmt(r.d7)) + cell(fmt(r.d30)) + cell(fmt(r.d90)) + '</tr>';
+    + cols.map((c) => cell(fmt(r[c]))).join('') + '</tr>';
 
+  const hasCart = p.current.buyBox !== null || p.series.buyBox.length > 0;
   const countTone = p.current.countNew === null ? null
     : (p.current.countNew > state.settings.maxCountNew ? 'critical' : 'good');
   const amazonNow = p.current.amazon === null ? '不在' : 'いる';
-  $('avg-table').innerHTML = '<thead><tr><th scope="col"></th><th scope="col">現在</th>'
-    + '<th scope="col">7日平均</th><th scope="col">30日平均</th><th scope="col">90日平均</th></tr></thead><tbody>'
+  return '<thead><tr><th scope="col"></th><th scope="col">現在</th>'
+    + cols.map((c) => `<th scope="col">${heads[c]}</th>`).join('') + '</tr></thead><tbody>'
     + row('ランキング', a.rank, rank)
-    + row('カート価格', a.buyBox, yen)
+    + (compact && !hasCart ? row('新品', a.newPrice, yen) : row(compact ? 'カート' : 'カート価格', a.buyBox, yen))
     + row('新品出品者', a.countNew, people, null, countTone)
-    + row('Amazon本体', a.amazon, rate, amazonNow, p.current.amazon === null ? 'good' : 'critical')
+    + row(compact ? 'Amazon' : 'Amazon本体', a.amazon, rate, amazonNow, p.current.amazon === null ? 'good' : 'critical')
     + '</tbody>';
 }
 
@@ -1074,8 +1236,53 @@ function setRange(days) {
   drawCharts();   // 買取のグラフも drawCharts の中で描き直す
 }
 
+// 色そのものではなく var(--series-n) を渡す。凡例（CSS）もグラフ（描くたびに読む）も、
+// 画面の色を切り替えたときにその色へ付いてくる
 function seriesColor(n) {
-  return getComputedStyle(document.documentElement).getPropertyValue('--series-' + n).trim();
+  return `var(--series-${n})`;
+}
+
+/* ============================ 画面の色 ============================ */
+// 設定は auto（端末に合わせる）／light（通常）／dark（ダーク）。
+// 起動直後の色は index.html の最初のスクリプトが決めている（同じ決め方をここでもする）
+const darkQuery = window.matchMedia ? window.matchMedia('(prefers-color-scheme: dark)') : null;
+const THEME_SURFACE = { light: '#fcfcfb', dark: '#1a1a19' };   // app.css の --surface-1 と同じ
+
+function currentTheme() {
+  const t = state.settings.theme;
+  if (t === 'light' || t === 'dark') return t;
+  return darkQuery && darkQuery.matches ? 'dark' : 'light';
+}
+
+function applyTheme() {
+  const theme = currentTheme();
+  const root = document.documentElement;
+  const changed = root.getAttribute('data-theme') !== theme;
+  root.setAttribute('data-theme', theme);
+  const meta = document.querySelector('meta[name="theme-color"]');
+  if (meta) meta.setAttribute('content', THEME_SURFACE[theme]);
+  $('btn-theme').setAttribute('aria-pressed', String(theme === 'dark'));
+  $('set-theme').value = ['light', 'dark'].includes(state.settings.theme) ? state.settings.theme : 'auto';
+  // canvas は自分では色が変わらない。いま見えているグラフを描き直す（隠れている分は表示されたときに描く）
+  if (changed) {
+    for (const chart of [...Object.values(state.charts), ...state.candidateCharts, ...state.explorerCharts]) chart.draw();
+  }
+}
+
+function setTheme(theme) {
+  state.settings.theme = theme;
+  store.saveSettings(state.settings);
+  applyTheme();
+}
+
+function bindTheme() {
+  applyTheme();
+  $('btn-theme').addEventListener('click', () => setTheme(currentTheme() === 'dark' ? 'light' : 'dark'));
+  $('set-theme').addEventListener('change', (ev) => setTheme(ev.target.value));
+  // 「端末に合わせる」の間は、端末側の切り替え（夜に自動でダーク等）にも付いていく
+  if (darkQuery && darkQuery.addEventListener) {
+    darkQuery.addEventListener('change', () => { if (state.settings.theme !== 'light' && state.settings.theme !== 'dark') applyTheme(); });
+  }
 }
 
 /**
@@ -1191,6 +1398,8 @@ function bindResultView() {
     $(id).addEventListener('input', renderProfitAndVerdict);
   }
   $('in-tax').addEventListener('change', renderProfitAndVerdict);
+  // 候補共通の仕入値。入れるたびに、候補とバリエーションのカードの利益を出し直す
+  $('cand-cost').addEventListener('input', refreshMoneyRows);
 
   $('btn-back').addEventListener('click', () => showView('scan'));
   $('btn-save').addEventListener('click', saveAndNext);

@@ -4,6 +4,17 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="theme-color" content="#fcfcfb">
+<script>
+  // 画面の色（通常／ダーク）は、描き始める前に決める。後から決めると一瞬白く光る。
+  // 選んだ色は設定（端末内）にあり、「端末に合わせる」なら端末の設定に従う
+  (function () {
+    var t = 'auto';
+    try { t = JSON.parse(localStorage.getItem('asinScanner.settings.v1') || '{}').theme || 'auto'; } catch (e) {}
+    if (t !== 'light' && t !== 'dark') t = matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light';
+    document.documentElement.setAttribute('data-theme', t);
+    document.querySelector('meta[name="theme-color"]').setAttribute('content', t === 'dark' ? '#1a1a19' : '#fcfcfb');
+  })();
+</script>
 <title>ASINスキャナ｜FC物販</title>
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="icon" href="icons/icon-192.png">
@@ -20,7 +31,10 @@
     <span class="brand-name">ASINスキャナ</span>
     <span class="brand-ver" id="app-version">v–</span>
   </div>
-  <button type="button" class="pill" id="btn-settings">設定</button>
+  <div class="topbar-actions">
+    <button type="button" class="pill" id="btn-theme" aria-pressed="false" title="ダークモードと通常モードを切り替えます">ダーク</button>
+    <button type="button" class="pill" id="btn-settings">設定</button>
+  </div>
 </header>
 
 <main id="main">
@@ -98,6 +112,11 @@
         <button type="button" class="pill" id="candidate-density" aria-controls="candidate-list" aria-pressed="false">コンパクト表示</button>
       </div>
       <p class="hint" id="candidates-hint">このJANに複数のASINが紐づいています。出品するものを選んでください。</p>
+      <!-- 仕入値は候補（サイズ・色違い）で同じことが多いので、1回入れれば全カードの利益が出る -->
+      <label class="field cand-cost">
+        <span>仕入値（全候補共通・任意）</span>
+        <input type="number" id="cand-cost" inputmode="numeric" min="0" step="1" placeholder="入れると各候補の利益・率・ROIを出します">
+      </label>
       <ul class="candidate-list" id="candidate-list"></ul>
       <section class="model-explorer" id="model-explorer" aria-label="Keepaの型番・バリエーショングラフ" hidden>
         <h3 id="model-explorer-title"></h3>
@@ -349,6 +368,17 @@
         <label class="field-block"><span>新品出品者数の上限</span>
           <input type="number" id="set-sellers" inputmode="numeric" min="0" step="1"></label>
       </div>
+
+      <h2>画面</h2>
+      <label class="field-block">
+        <span>画面の色</span>
+        <select id="set-theme">
+          <option value="auto">端末に合わせる</option>
+          <option value="light">通常（白）</option>
+          <option value="dark">ダーク（黒）</option>
+        </select>
+        <small>選ぶとすぐ変わります（保存ボタンは不要）。上の「ダーク」ボタンでも切り替えられます。</small>
+      </label>
 
       <button type="submit" class="btn btn-primary btn-big">保存</button>
       <p class="hint" id="settings-saved" hidden>保存しました。</p>
