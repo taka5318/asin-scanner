@@ -22,6 +22,30 @@
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-title" content="ASINスキャナ">
 <link rel="stylesheet" href="app.css">
+<!-- 画面のJSを先に全部取りに行く。無いと「1つ読んで、次に要るものが分かって、また読む」を何段も
+     繰り返し、電波の悪い店内で起動が遅くなる。ファイルを足したらここと sw.js にも足す（テストが見張る） -->
+<link rel="modulepreload" href="js/app.js">
+<link rel="modulepreload" href="js/candidates.js">
+<link rel="modulepreload" href="js/chart.js">
+<link rel="modulepreload" href="js/dom.js">
+<link rel="modulepreload" href="js/format.js">
+<link rel="modulepreload" href="js/history.js">
+<link rel="modulepreload" href="js/kaitori.js">
+<link rel="modulepreload" href="js/keepa.js">
+<link rel="modulepreload" href="js/lookup.js">
+<link rel="modulepreload" href="js/model.js">
+<link rel="modulepreload" href="js/parts.js">
+<link rel="modulepreload" href="js/profit.js">
+<link rel="modulepreload" href="js/reader.js">
+<link rel="modulepreload" href="js/recent.js">
+<link rel="modulepreload" href="js/result.js">
+<link rel="modulepreload" href="js/scan.js">
+<link rel="modulepreload" href="js/scanner.js">
+<link rel="modulepreload" href="js/settings.js">
+<link rel="modulepreload" href="js/state.js">
+<link rel="modulepreload" href="js/store.js">
+<link rel="modulepreload" href="js/theme.js">
+<link rel="modulepreload" href="js/view.js">
 </head>
 <body>
 

@@ -16,7 +16,7 @@ let zxingFailedAt = 0;
 
 // ZXingは330KBあり、起動のたびに読むと遅い。BarcodeDetectorで読める端末では一度も読まず、
 // 必要になったとき（iPhoneでカメラを開いた・写真を予備で読む）に1回だけ読み込む
-export function loadZxing() {
+function loadZxing() {
   if (window.ZXing) return Promise.resolve(window.ZXing);
   if (!zxingLoading) {
     // 失敗した直後にカメラの毎コマで読み直さない。少し待てば電波が戻ったときに読み直せる

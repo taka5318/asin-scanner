@@ -36,7 +36,7 @@ function keepaMinutesToMs(minutes) {
  * v が -1（データ無し＝在庫切れ等）の点は null として残す。
  * グラフ側で null を「線を切る」目印に使いたいので捨てない。
  */
-export function decodeSeries(csv, index) {
+function decodeSeries(csv, index) {
   const raw = csv && csv[index];
   if (!Array.isArray(raw) || raw.length === 0) return [];
   const step = TRIPLE_INDEXES.has(index) ? 3 : 2;
@@ -167,7 +167,7 @@ function stat(arr, index) {
  * Keepaのproductオブジェクトを、アプリが使いやすい形に整える。
  * 元のオブジェクトは持たない（使わない系列も含めて1商品で数百KBあり、読むほどメモリが増える）
  */
-export function normalizeProduct(p) {
+function normalizeProduct(p) {
   const csv = p.csv || [];
   const s = p.stats || {};
   const images = String(p.imagesCSV || '').split(',').filter(Boolean);

@@ -8,6 +8,8 @@ const MODEL_IN_TITLE = /(?:^|[^A-Z0-9-])([A-Z0-9]{2,12}(?:-[A-Z0-9]{1,12}){1,3})
 const PLAIN_MODEL = /(?:^|[^A-Z0-9])([A-Z0-9]{5,20})(?=$|[^A-Z0-9])/g;
 const ASIN = /^(B[0-9A-Z]{9}|\d{9}[\dX])$/;
 
+export const isAsin = (value) => ASIN.test(String(value || '').toUpperCase());
+
 const canonical = (value) => String(value || '').normalize('NFKC').toUpperCase().replace(HYPHENS, '-');
 const looksLikeModel = (value) => /[A-Z]/.test(value) && /\d/.test(value) && !ASIN.test(value);
 

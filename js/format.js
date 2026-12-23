@@ -4,6 +4,9 @@
 
 const missing = (v) => v === null || v === undefined;
 
+// 例外を、画面に出す文字にする
+export const errorText = (e) => String((e && e.message) || e);
+
 // 負の金額は「-¥500」。「¥-500」だと、内訳の「-¥372」と書き方が食い違う
 export function yen(v) {
   if (missing(v) || !Number.isFinite(v)) return '—';

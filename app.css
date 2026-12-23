@@ -39,7 +39,7 @@
   --gap: 12px;
 }
 
-/* ダーク。端末の色の設定は index.html の最初のスクリプトと app.js が見て data-theme に入れる。
+/* ダーク。端末の色の設定は index.html の最初のスクリプトと theme.js が見て data-theme に入れる。
    色をここ1か所にしておけば、設定で「通常／ダーク」を選んだときも同じ色になる */
 :root[data-theme="dark"] {
   color-scheme: dark;

@@ -1,5 +1,5 @@
 // オフライン用に画面を保存する。オンライン時は古い画面を返さず最新版を優先する。
-const CACHE = 'asin-scanner-v1.12.0';
+const CACHE = 'asin-scanner-v1.12.1';
 
 const SHELL = [
   './',
@@ -7,15 +7,27 @@ const SHELL = [
   './app.css',
   './manifest.webmanifest',
   './js/app.js',
-  './js/keepa.js',
-  './js/model.js',
-  './js/profit.js',
+  './js/candidates.js',
   './js/chart.js',
+  './js/dom.js',
   './js/format.js',
+  './js/history.js',
   './js/kaitori.js',
+  './js/keepa.js',
+  './js/lookup.js',
+  './js/model.js',
+  './js/parts.js',
+  './js/profit.js',
+  './js/reader.js',
   './js/recent.js',
+  './js/result.js',
+  './js/scan.js',
   './js/scanner.js',
+  './js/settings.js',
+  './js/state.js',
   './js/store.js',
+  './js/theme.js',
+  './js/view.js',
   './vendor/zxing.min.js',
   './icons/icon-192.png',
   './icons/icon-512.png',

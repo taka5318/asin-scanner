@@ -10,6 +10,9 @@ import { monthDay, yen } from './format.js';
 // 人が開いて調べるための公式の検索ページ（JANを渡して開くURLは無いので、貼り付けて使う）
 export const KAITORI_SEARCH_URL = 'https://hikaku-342505.firebaseapp.com/search';
 
+// 買取価格を引けるのはJAN（8桁・13桁）だけ。ASINから開いた商品にはJANが無い
+export const isKaitoriJan = (jan) => /^\d{8}$|^\d{13}$/.test(String(jan || ''));
+
 // 「買取履歴」の記録を、時刻順のグラフの点にする
 export function kaitoriPoints(result) {
   return ((result && result.points) || [])
