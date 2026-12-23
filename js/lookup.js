@@ -6,9 +6,10 @@ import { $ } from './dom.js';
 import { errorText } from './format.js';
 import { isKaitoriJan } from './kaitori.js';
 import { fetchJanName, fetchKaitoriHistory, fetchProducts, fetchRestriction } from './keepa.js';
-import { isAsin } from './model.js';
+import { isAsin, toStockNo } from './model.js';
 import { showProduct } from './result.js';
 import { isValidGtin, normalizeCode } from './scanner.js';
+import { showStock } from './stock.js';
 import { dropPending, forgetPrefetched, keepaOpts, prefetch, rememberProducts, state } from './state.js';
 import { setLoading, showError, showInputError, showView } from './view.js';
 
@@ -16,16 +17,18 @@ export function bindLookup() {
   $('btn-retry').addEventListener('click', () => { if (state.query) lookup(state.query); });
 }
 
-// 入力された文字がASINかJANかを見分けて調べに行く。
+// 入力された文字がASIN・JAN・在庫QRの管理番号のどれかを見分けて調べに行く。
 // value は半角の大文字・数字にそろえたもの（reader.js の normalizeScannerText）
 export function submitCode(value) {
   if (isAsin(value)) return lookup({ asin: value });
+  const stockNo = toStockNo(value);
+  if (stockNo) return showStock(stockNo);
   const code = normalizeCode(value);
   if (/^\d{8,14}$/.test(code)) {
     if (!isValidGtin(code)) return showInputError(`「${value}」はJANの検算が合いません。入力を確認してください。`);
     return lookup({ code });
   }
-  showInputError(`「${value}」はJANコードにもASINにも見えません。`);
+  showInputError(`「${value}」はJANコードにもASINにも在庫QRの番号にも見えません。`);
 }
 
 /**

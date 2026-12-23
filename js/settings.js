@@ -10,7 +10,7 @@ import * as store from './store.js';
 import { showView } from './view.js';
 
 function openSettings() {
-  state.returnTo = $('view-result').hidden ? 'scan' : 'result';
+  state.returnTo = ['result', 'stock'].find((name) => !$('view-' + name).hidden) || 'scan';
   fillSettingsForm();
   showView('settings');
 }

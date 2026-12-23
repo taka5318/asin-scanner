@@ -6,17 +6,18 @@
 import { applyDensity, bindCandidateDensity } from './candidates.js';
 import { $ } from './dom.js';
 import { bindHistory, renderHistory } from './history.js';
-import { bindLookup } from './lookup.js';
+import { bindLookup, lookup } from './lookup.js';
 import { applySettingsToResult, bindResultView, buildCharts } from './result.js';
 import { bindScanView, startCamera } from './scan.js';
 import { adoptGasUrlFromLink, bindSettingsView, checkSetup, fillSettingsForm, syncFromGas } from './settings.js';
 import { state } from './state.js';
 import * as store from './store.js';
+import { bindStockView } from './stock.js';
 import { applyTheme, bindTheme } from './theme.js';
 import { backToScan, isReloadWaiting, reloadIfIdle, reloadWhenIdle, showScanNotice } from './view.js';
 
 // 直したらここを上げる。ヘッダーに出るので「更新したつもりで古いまま」に気づける
-export const APP_VERSION = '1.12.1';
+export const APP_VERSION = '1.13.0';
 
 function init() {
   $('app-version').textContent = 'v' + APP_VERSION;
@@ -36,6 +37,7 @@ function init() {
   bindScanView();
   bindLookup();
   bindResultView({ onSaved: continueScanning });
+  bindStockView({ onNext: scanNext, openProduct: lookup });
   bindCandidateDensity();
   bindSettingsView();
   bindHistory();
@@ -63,12 +65,16 @@ function init() {
   }
 }
 
+// 続けてスキャンできるよう、カメラを使っていたなら開き直す（新版への読み直し中は開かない）
+function scanNext() {
+  backToScan();
+  if (state.cameraWasOn && !isReloadWaiting()) startCamera();
+}
+
 // 履歴に保存したら、次のスキャンへ進む
 function continueScanning(saved) {
   renderHistory();
-  backToScan();
-  // 続けてスキャンできるよう、カメラを使っていたなら開き直す（新版への読み直し中は開かない）
-  if (state.cameraWasOn && !isReloadWaiting()) startCamera();
+  scanNext();
   showScanNotice(saved ? '' : '履歴を保存できませんでした。ブラウザの保存設定か、端末の空き容量を確認してください。');
 }
 

@@ -18,6 +18,7 @@ export const state = {
   scanner: null,
   cameraWasOn: false,
   explorerRequest: 0,
+  stockRequest: 0,       // 在庫QRの照会ごとに進める
   kaitori: null,
   kaitoriRequest: 0,
   // 遅れて返った前の商品の応答で、今の画面を上書きしないための番号。
@@ -48,6 +49,7 @@ export function updateSettings(patch) {
 export function dropPending() {
   state.lookupRequest++;
   state.explorerRequest++;
+  state.stockRequest++;
 }
 
 // 表示期間（30日・90日…）の左端。全期間は 0

@@ -1,0 +1,44 @@
+/* 在庫QRラベル（QL-820NWB・62mmロール）。ラベルの大きさは 62×29mm */
+* { box-sizing: border-box; }
+body { margin: 0; font-family: "Hiragino Sans", "Yu Gothic UI", "Noto Sans JP", Meiryo, sans-serif; color: #000; background: #f4f4f1; }
+[hidden] { display: none !important; }
+#screen { max-width: 640px; margin: 0 auto; padding: 16px; }
+h1 { font-size: 18px; margin: 0 0 12px; }
+h2 { font-size: 14px; margin: 12px 0 4px; }
+.error { background: #fbe9e9; border: 1px solid #d03b3b; border-radius: 10px; padding: 12px; }
+.print { width: 100%; padding: 15px; font: inherit; font-size: 17px; font-weight: 700; color: #fff; background: #2a78d6; border: 0; border-radius: 10px; cursor: pointer; }
+.print:disabled { opacity: .5; }
+#items { list-style: none; margin: 14px 0; padding: 0; display: grid; gap: 12px; }
+#items > li { display: flex; flex-wrap: wrap; gap: 12px; align-items: center; background: #fff; border: 1px solid #ddd; border-radius: 10px; padding: 12px; }
+#items .label { outline: 1px dashed #999; flex: none; }
+.fields { flex: 1 1 220px; display: grid; gap: 8px; font-size: 13px; }
+.fields input { width: 100%; font: inherit; font-size: 16px; padding: 7px 9px; border: 1px solid #bbb; border-radius: 8px; }
+.fields .copies { width: 90px; margin-left: 8px; }
+.check { font-size: 14px; }
+.help { font-size: 13px; line-height: 1.7; color: #333; margin-top: 14px; }
+.help ol { margin: 0; padding-left: 20px; }
+.help p { margin: 0 0 4px; }
+
+/* ---- ラベル1枚。左にQRと管理番号、右に商品名 ---- */
+.label { width: 62mm; height: 29mm; padding: 1.2mm 2mm 1mm 1.5mm; display: flex; gap: 1mm; background: #fff; overflow: hidden; }
+.label-code { flex: none; width: 22mm; text-align: center; }
+.label-code svg { display: block; width: 22mm; height: 22mm; }
+.label-no { font: 700 2.9mm/3.4mm Consolas, Menlo, monospace; white-space: nowrap; }
+.label-text { flex: 1; min-width: 0; display: flex; flex-direction: column; justify-content: center; gap: .8mm; }
+.label-name { font-size: 4mm; line-height: 4.8mm; font-weight: 700; overflow: hidden; overflow-wrap: anywhere;
+  display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 5; max-height: 23.8mm; }
+.has-extra .label-name { -webkit-line-clamp: 3; max-height: 14.2mm; }
+.label-model { font-size: 3.8mm; line-height: 4.6mm; font-weight: 800; overflow: hidden; overflow-wrap: anywhere;
+  display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; max-height: 9.1mm; }
+
+#sheet { display: none; }
+@media print {
+  html, body { background: #fff; }
+  #screen { display: none; }
+  #sheet { display: block; }
+  /* 用紙ちょうどの高さだと、端数で白紙のラベルが1枚増えることがある。少し低くし、最後は改ページしない */
+  .sheet-page { width: 62mm; height: 28.8mm; overflow: hidden; break-inside: avoid; }
+  .sheet-page + .sheet-page { break-before: page; }
+  .is-rotated .sheet-page { width: 29mm; height: 61.8mm; }
+  .is-rotated .label { transform-origin: 0 0; transform: translateX(29mm) rotate(90deg); }
+}

@@ -3,13 +3,13 @@
 // =====================================================================
 import { $ } from './dom.js';
 import { submitCode } from './lookup.js';
-import { isAsin } from './model.js';
+import { isAsin, toStockNo } from './model.js';
 import { isValidGtin } from './scanner.js';
 import { onViewChange } from './view.js';
 
 export const normalizeScannerText = (value) => String(value || '').normalize('NFKC').toUpperCase().replace(/[^A-Z0-9]/g, '');
 
-const isScannableCode = (value) => isAsin(value) || (/^\d{8,14}$/.test(value) && isValidGtin(value));
+const isScannableCode = (value) => isAsin(value) || !!toStockNo(value) || (/^\d{8,14}$/.test(value) && isValidGtin(value));
 
 // 入力欄を選んでいないときに、続けて届いているキー
 let readerBuffer = '';
@@ -95,7 +95,7 @@ export function bindKeyboardReader() {
       const code = readerBuffer;
       clearReaderBuffer();
       $('input-code').value = '';
-      // 結果画面で、欄を選ばずに金額を打ってEnterを押しただけのとき。8文字未満のJAN/ASINは無いので、
+      // 結果画面で、欄を選ばずに金額を打ってEnterを押しただけのとき。8文字未満のJAN/ASIN/管理番号は無いので、
       // 「JANに見えません」のエラーで見ている結果を消さない
       if (code.length < 8 && $('view-scan').hidden) return;
       submitCode(code);

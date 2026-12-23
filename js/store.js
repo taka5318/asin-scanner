@@ -15,6 +15,7 @@ const DEFAULT_SETTINGS = {
   // 手入力のKeepaキー。空でよい（空ならKeepaはGAS経由で引き、キーは端末に置かない）
   keepaApiKey: '',
   gasUrl: '',
+  stockPass: '',            // 在庫QRの合言葉（スプシで決めたもの）。端末ごとに1回だけ入れる
   preferProxy: false,       // 手入力キーがあっても、KeepaをGAS経由で引きたいとき
   fetchOffers: false,       // 出品者一覧まで取る（Keepaのトークンを多く消費する）
   includeReferralTax: true, // 紹介料に消費税10%を足す

@@ -43,6 +43,7 @@
 <link rel="modulepreload" href="js/scanner.js">
 <link rel="modulepreload" href="js/settings.js">
 <link rel="modulepreload" href="js/state.js">
+<link rel="modulepreload" href="js/stock.js">
 <link rel="modulepreload" href="js/store.js">
 <link rel="modulepreload" href="js/theme.js">
 <link rel="modulepreload" href="js/view.js">
@@ -92,7 +93,7 @@
     </div>
 
     <form class="manual" id="form-manual">
-      <label for="input-code">JAN / ASIN を直接入力</label>
+      <label for="input-code">JAN / ASIN / 在庫QRの番号 を直接入力</label>
       <div class="manual-row">
         <input type="text" id="input-code" inputmode="latin" lang="en" autocapitalize="none" autocorrect="off" spellcheck="false" autocomplete="off"
                placeholder="4901777018686 または B0ABC12345" enterkeyhint="search">
@@ -341,6 +342,31 @@
         </div>
       </div>
     </article>
+  </section>
+
+  <!-- ============ 在庫QR（自分で貼ったラベル）============ -->
+  <section id="view-stock" class="view" hidden>
+    <button type="button" class="back-link" id="btn-stock-back">← スキャンに戻る</button>
+    <div id="stock-loading" class="loading" hidden>
+      <span class="spinner" aria-hidden="true"></span>
+      <span>仕入れシートを確認中…</span>
+    </div>
+    <div id="stock-error" class="notice notice-error" role="alert" hidden>
+      <p id="stock-error-text"></p>
+      <button type="button" class="btn btn-ghost" id="btn-stock-retry">もう一度調べる</button>
+    </div>
+    <form class="card" id="form-stock-pass" hidden>
+      <h2>在庫QRの合言葉</h2>
+      <p class="hint" id="stock-pass-note" role="status"></p>
+      <label class="field-block">
+        <span>合言葉（この端末では最初の1回だけ）</span>
+        <input type="password" id="stock-pass" autocomplete="off" autocapitalize="none" spellcheck="false" required>
+      </label>
+      <button type="submit" class="btn btn-primary btn-big">在庫を見る</button>
+      <p class="hint">スプシのメニュー「仕入れ集計 → 🏷 在庫QR」で決めたものです。</p>
+    </form>
+    <div id="stock-items"></div>
+    <button type="button" class="btn btn-primary btn-big" id="btn-stock-next">次をスキャン</button>
   </section>
 
   <!-- ============ 設定画面 ============ -->

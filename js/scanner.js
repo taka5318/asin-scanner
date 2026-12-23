@@ -6,11 +6,13 @@
 //  のどちらか一方を使う。どちらもダメな環境向けに「写真を撮って読む」経路も用意する。
 // =====================================================================
 
-const FORMATS = ['ean_13', 'ean_8', 'upc_a', 'upc_e', 'itf', 'code_128'];
+import { toStockNo } from './model.js';
+
+const FORMATS = ['ean_13', 'ean_8', 'upc_a', 'upc_e', 'itf', 'code_128', 'qr_code'];
 const ZXING_SRC = new URL('../vendor/zxing.min.js', import.meta.url).href;
 const ZXING_ERROR = 'バーコード読み取りライブラリを読み込めませんでした';
 
-let zxingReader = null;
+let zxingReaders = null;
 let zxingLoading = null;
 let zxingFailedAt = 0;
 
@@ -39,39 +41,57 @@ function loadZxing() {
 function zxing() {
   const Z = window.ZXing;
   if (!Z) throw new Error(ZXING_ERROR);
-  if (!zxingReader) {
-    const hints = new Map();
-    hints.set(Z.DecodeHintType.POSSIBLE_FORMATS, [
-      Z.BarcodeFormat.EAN_13, Z.BarcodeFormat.EAN_8,
-      Z.BarcodeFormat.UPC_A, Z.BarcodeFormat.UPC_E,
-      Z.BarcodeFormat.ITF, Z.BarcodeFormat.CODE_128,
-    ]);
-    hints.set(Z.DecodeHintType.TRY_HARDER, true);
-    zxingReader = new Z.MultiFormatReader();
-    zxingReader.setHints(hints);
+  if (!zxingReaders) {
+    const readerFor = (formats) => {
+      const reader = new Z.MultiFormatReader();
+      reader.setHints(new Map([[Z.DecodeHintType.POSSIBLE_FORMATS, formats]]));
+      return reader;
+    };
+    // QRと1次元を1つの読み取り器にまとめると、箱に印刷されたURLのQRが先に見つかってJANが読めない
+    zxingReaders = {
+      qr: readerFor([Z.BarcodeFormat.QR_CODE]),
+      bars: readerFor([
+        Z.BarcodeFormat.EAN_13, Z.BarcodeFormat.EAN_8,
+        Z.BarcodeFormat.UPC_A, Z.BarcodeFormat.UPC_E,
+        Z.BarcodeFormat.ITF, Z.BarcodeFormat.CODE_128,
+      ]),
+    };
   }
-  return { Z, reader: zxingReader };
+  return { Z, readers: zxingReaders };
+}
+
+/**
+ * 写っている中から、使う1つを選ぶ。在庫QRを貼った商品はJANも一緒に写るので、在庫QRを優先する。
+ * 商品にもともと付いているQR（URLなど）は無視する
+ */
+export function pickRead(found) {
+  return found.find((read) => read.format === 'qr_code' && toStockNo(read.text))
+    || found.find((read) => read.format !== 'qr_code') || null;
 }
 
 // どちらの読み取り器も { text, format } を返す。UPC-E は8桁でEAN-8と見分けが
 // つかないので、形式を捨てると正しいUPC-Eを検算で落としてしまう
 function decodeCanvasZxing(canvas) {
-  const { Z, reader } = zxing();
-  try {
-    const source = new Z.HTMLCanvasElementLuminanceSource(canvas);
-    const bitmap = new Z.BinaryBitmap(new Z.HybridBinarizer(source));
-    const result = reader.decode(bitmap);
-    if (!result) return null;
-    return { text: result.getText(), format: result.getBarcodeFormat() === Z.BarcodeFormat.UPC_E ? 'upc_e' : '' };
-  } catch (e) {
-    return null;   // 見つからないのは普通のこと。例外にしない
-  } finally {
-    reader.reset();
-  }
+  const { Z, readers } = zxing();
+  const bitmap = new Z.BinaryBitmap(new Z.HybridBinarizer(new Z.HTMLCanvasElementLuminanceSource(canvas)));
+  const read = (reader, formatOf) => {
+    try {
+      const result = reader.decodeWithState(bitmap);   // decode() は setHints の形式の指定を捨てる
+      return result && { text: result.getText(), format: formatOf(result) };
+    } catch (e) {
+      return null;   // 見つからないのは普通のこと。例外にしない
+    } finally {
+      reader.reset();
+    }
+  };
+  const qr = read(readers.qr, () => 'qr_code');
+  if (qr && toStockNo(qr.text)) return qr;
+  return read(readers.bars, (r) => (r.getBarcodeFormat() === Z.BarcodeFormat.UPC_E ? 'upc_e' : ''));
 }
 
 let detector = null;
 let nativeSupport = null;
+let nativeFormats = FORMATS;
 let nativeBroken = false;
 
 // BarcodeDetector があっても、JANの形式に対応していない端末（読み取り部品が無い等）がある
@@ -81,7 +101,9 @@ function nativeReady() {
       if (!('BarcodeDetector' in window)) return false;
       try {
         const formats = await window.BarcodeDetector.getSupportedFormats();
-        return Array.isArray(formats) && formats.includes('ean_13');
+        if (!Array.isArray(formats) || !formats.includes('ean_13')) return false;
+        nativeFormats = FORMATS.filter((format) => formats.includes(format));
+        return true;
       } catch (e) {
         return false;
       }
@@ -91,10 +113,10 @@ function nativeReady() {
 }
 
 async function decodeCanvasNative(canvas) {
-  if (!detector) detector = new window.BarcodeDetector({ formats: FORMATS });
+  if (!detector) detector = new window.BarcodeDetector({ formats: nativeFormats });
   try {
     const found = await detector.detect(canvas);
-    return found && found.length ? { text: found[0].rawValue, format: found[0].format } : null;
+    return pickRead((found || []).map((f) => ({ text: f.rawValue, format: f.format })));
   } catch (e) {
     nativeBroken = true;   // 使えない端末だった。以後はZXingで読む
     return null;
@@ -134,8 +156,9 @@ export function expandUpcE(code) {
   return isValidGtin(upcA) ? upcA : '';
 }
 
-// 読み取った生の値を、Keepaに渡せる検算済みのコードにする。駄目なら ''
+// 読み取った生の値を、Keepaに渡せる検算済みのコード（在庫QRなら管理番号）にする。駄目なら ''
 export function toCheckedCode(text, format) {
+  if (format === 'qr_code') return toStockNo(text);
   let code = String(text || '').trim();
   if (format === 'upc_e' && code.length === 8) {
     code = expandUpcE(code);
@@ -174,7 +197,7 @@ function isCameraAvailable() {
 export class BarcodeScanner {
   /**
    * video   : 映像を出す <video>
-   * onResult: (code) => void  ※チェックディジット検算済みの値だけ来る
+   * onResult: (code) => void  ※検算済みのJANか、在庫QRの管理番号だけ来る
    */
   constructor({ video, onResult, onStatus }) {
     this.video = video;

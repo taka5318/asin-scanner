@@ -3,7 +3,7 @@
 // =====================================================================
 import { $ } from './dom.js';
 import { errorText } from './format.js';
-import { lookup, submitCode } from './lookup.js';
+import { submitCode } from './lookup.js';
 import { bindKeyboardReader, clearReaderBuffer, normalizeScannerText } from './reader.js';
 import { BarcodeScanner, decodeImageFile, unlockFeedbackAudio } from './scanner.js';
 import { state } from './state.js';
@@ -24,7 +24,7 @@ export function bindScanView() {
     unlockFeedbackAudio();
     try {
       const code = await decodeImageFile(file);
-      lookup({ code });
+      submitCode(code);
     } catch (e) {
       showInputError(errorText(e));
     }
@@ -68,7 +68,7 @@ export async function startCamera() {
         video: $('video'),
         onResult: (code) => {
           stopCamera({ keepFlag: true });
-          lookup({ code });
+          submitCode(code);
         },
         onStatus: (msg) => { $('scan-status').textContent = msg; },
       });

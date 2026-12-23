@@ -1,0 +1,38 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex">
+<title>在庫QRラベル印刷</title>
+<link rel="icon" href="icons/icon-192.png">
+<link rel="stylesheet" href="label/label.css">
+<style id="page-size">@page { size: 62mm 29mm; margin: 0; }</style>
+</head>
+<body>
+<!-- 仕入れシートの「QR印刷」から開く。中身は # の後ろで受け取るので、このサイトには送られない -->
+<main id="screen">
+  <h1>在庫QRラベル印刷</h1>
+  <p class="error" id="error" hidden></p>
+  <div id="work" hidden>
+    <button type="button" id="btn-print" class="print"></button>
+    <ul id="items"></ul>
+    <label class="check"><input type="checkbox" id="rotate"> 向きを90°回して印刷する（横に倒れて出る・端が切れるとき）</label>
+    <section class="help">
+      <h2>初めて印刷するとき</h2>
+      <ol>
+        <li>送信先を <b>Brother QL-820NWB</b> にする</li>
+        <li>「詳細設定」で 用紙サイズ <b>62mm × 29mm</b>、余白 <b>なし</b>、倍率 <b>100</b>、ヘッダーとフッター <b>オフ</b></li>
+        <li>まず1枚だけ印刷して、大きさと向きを見る</li>
+      </ol>
+      <h2>貼るとき</h2>
+      <p>商品のバーコードやAmazonのラベル（FNSKU）を隠さない場所へ。箱に直接より、外側の袋に貼ると跡が残りません。</p>
+      <p>QRの中身は管理番号だけです。お客さんが読んでも、購入日や仕入値は分かりません。</p>
+    </section>
+  </div>
+</main>
+<div id="sheet" aria-hidden="true"></div>
+<script src="vendor/qrcode.js"></script>
+<script type="module" src="label/label.js"></script>
+</body>
+</html>

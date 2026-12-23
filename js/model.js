@@ -10,6 +10,14 @@ const ASIN = /^(B[0-9A-Z]{9}|\d{9}[\dX])$/;
 
 export const isAsin = (value) => ASIN.test(String(value || '').toUpperCase());
 
+// 在庫QRの管理番号（K7F3-Q9XM）。仕入れシートのGAS（newStockNos_）と同じ決まりで、1文字目は必ず英字なので
+// JAN（数字だけ）・ASIN（10文字）と取り違えない。番号でなければ ''
+const STOCK_NO = /^([BCDFGHJKMNPQRSTVWXYZ][2-9BCDFGHJKMNPQRSTVWXYZ]{3})-?([2-9BCDFGHJKMNPQRSTVWXYZ]{4})$/;
+export function toStockNo(value) {
+  const match = STOCK_NO.exec(canonical(value).trim());
+  return match ? `${match[1]}-${match[2]}` : '';
+}
+
 const canonical = (value) => String(value || '').normalize('NFKC').toUpperCase().replace(HYPHENS, '-');
 const looksLikeModel = (value) => /[A-Z]/.test(value) && /\d/.test(value) && !ASIN.test(value);
 

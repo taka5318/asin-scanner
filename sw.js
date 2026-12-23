@@ -1,5 +1,5 @@
 // オフライン用に画面を保存する。オンライン時は古い画面を返さず最新版を優先する。
-const CACHE = 'asin-scanner-v1.12.1';
+const CACHE = 'asin-scanner-v1.13.0';
 
 const SHELL = [
   './',
@@ -25,6 +25,7 @@ const SHELL = [
   './js/scanner.js',
   './js/settings.js',
   './js/state.js',
+  './js/stock.js',
   './js/store.js',
   './js/theme.js',
   './js/view.js',
@@ -73,7 +74,9 @@ self.addEventListener('fetch', (ev) => {
   }
 
   // ?gas= を含むURLを端末のキャッシュキーに保存しない。
-  const cacheKey = req.mode === 'navigate' ? new Request(self.registration.scope) : req;
+  // ラベル印刷（label.html）は別の画面なので、スキャナの画面を代わりに返さない
+  const page = url.pathname.endsWith('/label.html') ? 'label.html' : '';
+  const cacheKey = req.mode === 'navigate' ? new Request(new URL(page, self.registration.scope).href) : req;
   const networkRequest = req.mode === 'navigate' ? cacheKey : req;
   ev.respondWith(
     fetch(networkRequest, { cache: 'no-store' }).then((res) => {

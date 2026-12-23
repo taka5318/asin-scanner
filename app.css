@@ -595,3 +595,7 @@ canvas { width: 100%; display: block; touch-action: pan-y; }
 .key-status.is-warn { border-color: var(--warning); }
 .key-manual summary { font-size: 12.5px; color: var(--accent); cursor: pointer; padding: 6px 0; }
 .key-manual input { margin-top: 6px; }
+
+/* ---------- 在庫QR ---------- */
+#stock-items { display: flex; flex-direction: column; gap: var(--gap); }
+.stock-size { margin: 0; color: var(--text-secondary); }

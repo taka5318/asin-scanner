@@ -6,8 +6,9 @@
 | ファイル | 中身 | 出所 | ライセンス |
 |---|---|---|---|
 | `zxing.min.js` | バーコードのデコーダ（`@zxing/library` 0.21.3 の UMD ビルド） | https://github.com/zxing-js/library | 同梱の `zxing-LICENSE.txt` を参照 |
+| `qrcode.js` | QRコードの生成（ラベル印刷だけで使う。`apps/shomohin_zaiko/qrcode.js` と同じもの） | https://github.com/kazuhikoarase/qrcode-generator | MIT（ファイル冒頭） |
 
-ライセンス表記は配布物の中で食い違っている（npmの `package.json` は MIT、
+`zxing.min.js` のライセンス表記は配布物の中で食い違っている（npmの `package.json` は MIT、
 同梱の LICENSE ファイルは本家ZXing由来の Apache License 2.0）。
 どちらでも再配布は問題ないので、原文の LICENSE をそのまま置いてある。
 

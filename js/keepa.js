@@ -245,17 +245,17 @@ function firstNumber(list) {
 
 // 応答を待つ長さ（秒）。電波の悪い店内では、応答が来ないまま止まることがある。
 // 商品名を調べる janname は、GASの中でAIのウェブ検索まで行くと1分以上かかる
-const WAIT_SEC = { keepa: 60, janname: 150, kaitori: 45, restriction: 45, config: 30 };
+const WAIT_SEC = { keepa: 60, janname: 150, kaitori: 45, restriction: 45, config: 30, stock: 45 };
 
 /**
  * JSONを取ってくる。待ちきれなければ打ち切り、画面にそのまま出せる日本語の理由を投げる。
  * GASのURLは「持っている人だけが使える鍵」なので、理由にURLを入れない
  */
-async function fetchJson(url, seconds, label) {
+async function fetchJson(url, seconds, label, init) {
   const abort = new AbortController();
   const timer = setTimeout(() => abort.abort(), seconds * 1000);
   try {
-    const res = await fetch(url, { mode: 'cors', signal: abort.signal });
+    const res = await fetch(url, { mode: 'cors', signal: abort.signal, ...init });
     if (!res.ok) throw new Error(`${label} HTTP ${res.status}`);
     return await res.json();
   } catch (e) {
@@ -358,6 +358,21 @@ export async function fetchSharedConfig(gasUrl) {
     sheetUrl: body.sheetUrl || '',
     gasVersion: body.codeVersion || body.gasVersion || '',
   };
+}
+
+/**
+ * 在庫QRの管理番号から、仕入れシートの行を引く。{ items } か { error, code } を返す。
+ * 合言葉がURL（履歴や記録に残る）に載らないよう、POSTの本文で送る
+ */
+export async function fetchStock(no, pass, gasUrl) {
+  if (!gasUrl) return { error: 'GASのURLが未設定です。「設定」で入れてください。' };
+  try {
+    const body = await fetchJson(gasUrl, WAIT_SEC.stock, 'GAS', { method: 'POST', body: JSON.stringify({ action: 'stock', no, pass }) });
+    if (body.ok && Array.isArray(body.items)) return { items: body.items };
+    return { error: body.code || body.ok ? body.error : `在庫QRに未対応のGASです（v${body.codeVersion || '?'}）。12.8以上が必要です。`, code: body.code };
+  } catch (e) {
+    return { error: e.message };
+  }
 }
 
 /**
