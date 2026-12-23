@@ -1,5 +1,5 @@
 // オフライン用に画面を保存する。オンライン時は古い画面を返さず最新版を優先する。
-const CACHE = 'asin-scanner-v1.11.0';
+const CACHE = 'asin-scanner-v1.12.0';
 
 const SHELL = [
   './',
@@ -11,6 +11,9 @@ const SHELL = [
   './js/model.js',
   './js/profit.js',
   './js/chart.js',
+  './js/format.js',
+  './js/kaitori.js',
+  './js/recent.js',
   './js/scanner.js',
   './js/store.js',
   './vendor/zxing.min.js',

@@ -6,9 +6,11 @@
 //  ここを変えるときは向こうも一緒に直すこと。
 // =====================================================================
 
-export const REFERRAL_TAX_RATE = 0.1;   // Amazonの手数料表示は税抜なので10%足す
+import { yen } from './format.js';
 
-export const DEFAULT_THRESHOLDS = {
+const REFERRAL_TAX_RATE = 0.1;   // Amazonの手数料表示は税抜なので10%足す
+
+const DEFAULT_THRESHOLDS = {
   minMarginPct: 15,     // これ未満の利益率は「微妙」
   minProfitYen: 300,    // これ未満の粗利は「微妙」
   minDrops30: 3,        // 30日のランキング下落回数（≒販売数）がこれ未満は「微妙」
@@ -20,6 +22,9 @@ export const DEFAULT_THRESHOLDS = {
  *   price   : 想定販売価格（円）
  *   cost    : 仕入原価（円・ポイント差引後の実質値を入れる想定）
  *   other   : その他費用（送料・梱包・広告など）
+ *
+ * 紹介料%・FBA手数料は、空欄（Keepaに無い）と 0（自己発送など）を区別する。
+ * 空欄のまま0円として計算すると利益が多めに出るので、何が分からないかを feesUnknown に入れて返す
  */
 export function calcProfit(input) {
   const price = num(input.price);
@@ -28,6 +33,10 @@ export function calcProfit(input) {
   const referralPercent = clamp(num(input.referralPercent), 0, 99.99);
   const fba = num(input.fbaFee);
   const includeTax = input.includeReferralTax !== false;
+  const feesUnknown = [
+    isBlank(input.referralPercent) && '紹介料',
+    isBlank(input.fbaFee) && 'FBA手数料',
+  ].filter(Boolean);
 
   const referralBase = price * (referralPercent / 100);
   const referralFee = includeTax ? referralBase * (1 + REFERRAL_TAX_RATE) : referralBase;
@@ -44,12 +53,29 @@ export function calcProfit(input) {
     fbaFee: fba,
     otherCost: other,
     totalFee,
+    feesUnknown,
     net,
     profit,
     // 利益率は売価に対する粗利。ROIは仕入れに対する粗利（何%増えて戻るか）
     marginPct: price > 0 ? (profit / price) * 100 : null,
     roiPct: cost > 0 ? (profit / cost) * 100 : null,
   };
+}
+
+/**
+ * 仕入れてよい上限。目標の利益率と最低粗利を、両方満たす仕入値の最大（棚の前で値札と見比べる用）。
+ * 出せないときは limit が null で、why に理由（price: 売価が不明 / fees: 手数料が不明）。
+ * judge() と同じ条件で確かめるので、上限ちょうどなら「仕入れOK」、1円でも超えれば「要検討」になる
+ */
+export function costLimit(profit, thresholds) {
+  const th = { ...DEFAULT_THRESHOLDS, ...(thresholds || {}) };
+  if (!(profit.price > 0)) return { limit: null, why: 'price' };
+  if (profit.feesUnknown.length) return { limit: null, why: 'fees' };
+  const meets = (cost) => profit.net - cost > 0 && profit.net - cost >= th.minProfitYen
+    && ((profit.net - cost) / profit.price) * 100 >= th.minMarginPct;
+  let limit = Math.floor(profit.net - Math.max(th.minProfitYen, (profit.price * th.minMarginPct) / 100)) + 1;
+  while (limit > 0 && !meets(limit)) limit--;   // 小数の誤差で1円ずれないよう、判定と同じ式で確かめる
+  return { limit: Math.max(0, limit), why: '' };
 }
 
 /**
@@ -82,7 +108,16 @@ export function judge(product, profit, restriction, thresholds) {
   }
 
   // --- 利益 ---
-  if (profit.cost <= 0) {
+  // 手数料が分からないまま計算した利益は多めに出る。「仕入れOK」にはしない
+  if (profit.feesUnknown.length) {
+    bump('warning');
+    reasons.push({ level: 'warning', text: `${profit.feesUnknown.join('と')}が分からない（利益は多めに出ます）` });
+  }
+  if (!(profit.price > 0)) {
+    // 在庫切れなどで値段が無いだけ。0円で売る計算をして「赤字」と言わない
+    bump('warning');
+    reasons.push({ level: 'warning', text: '売価が分からない（在庫切れなど）' });
+  } else if (profit.cost <= 0) {
     reasons.push({ level: 'info', text: '仕入値を入れると利益判定します' });
   } else if (profit.profit <= 0) {
     bump('critical');
@@ -129,7 +164,7 @@ export function judge(product, profit, restriction, thresholds) {
   return { level, reasons, costEntered: profit.cost > 0 };
 }
 
-export const JUDGE_LABEL = {
+const JUDGE_LABEL = {
   good: '仕入れOK',
   warning: '要検討',
   critical: '見送り',
@@ -137,7 +172,7 @@ export const JUDGE_LABEL = {
 
 // 仕入値を入れる前は利益が分からない。売れ行き・規制だけの下見であることを言葉で示す
 // （ここで「仕入れOK」と出すと、値段を見ないまま買ってしまう）
-export const JUDGE_LABEL_PRESCREEN = {
+const JUDGE_LABEL_PRESCREEN = {
   good: '候補アリ',
   warning: '要検討',
   critical: '見送り',
@@ -153,10 +188,10 @@ function num(v) {
   return Number.isFinite(n) && n > 0 ? n : 0;
 }
 
-function clamp(v, lo, hi) {
-  return Math.min(hi, Math.max(lo, v));
+function isBlank(v) {
+  return v === null || v === undefined || String(v).trim() === '';
 }
 
-function yen(v) {
-  return '¥' + Math.round(v).toLocaleString('ja-JP');
+function clamp(v, lo, hi) {
+  return Math.min(hi, Math.max(lo, v));
 }

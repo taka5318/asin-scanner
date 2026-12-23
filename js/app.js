@@ -1,23 +1,24 @@
 // =====================================================================
 //  ASINスキャナ — 画面まわりの制御
 // =====================================================================
-import { averageSummary, fetchJanName, fetchProducts, fetchRestriction, fetchSharedConfig, fetchKaitoriHistory, sliceSince } from './keepa.js';
-import { calcProfit, judge, judgeLabel } from './profit.js';
+import { averageSummary, fetchJanName, fetchProducts, fetchRestriction, fetchSharedConfig, fetchKaitoriHistory, monthlySummary, sliceSince } from './keepa.js';
+import { calcProfit, costLimit, judge, judgeLabel } from './profit.js';
 import { TimeChart } from './chart.js';
-import { BarcodeScanner, decodeImageFile, isCameraAvailable, isValidGtin, normalizeCode, unlockFeedbackAudio } from './scanner.js';
+import { BarcodeScanner, decodeImageFile, isValidGtin, normalizeCode, unlockFeedbackAudio } from './scanner.js';
 import { extractModelNumber, matchesModel, variationEntries } from './model.js';
+import { describeKaitori, KAITORI_SEARCH_URL, kaitoriPoints } from './kaitori.js';
+import { isoDate, num, people, rank, yen } from './format.js';
+import { RecentMap } from './recent.js';
 import * as store from './store.js';
 
 // 直したらここを上げる。ヘッダーに出るので「更新したつもりで古いまま」に気づける
-export const APP_VERSION = '1.11.0';
+export const APP_VERSION = '1.12.0';
 
 const ASIN_RE = /^(B[0-9A-Z]{9}|\d{9}[\dX])$/i;
 const KAITORI_JAN = /^\d{8}$|^\d{13}$/;
 const DAY_MS = 86400000;
 
 const $ = (id) => document.getElementById(id);
-const yen = (v) => (v === null || v === undefined || !Number.isFinite(v) ? '—' : '¥' + Math.round(v).toLocaleString('ja-JP'));
-const num = (v) => (v === null || v === undefined ? '—' : Number(v).toLocaleString('ja-JP'));
 const errorText = (e) => String((e && e.message) || e);
 const normalizeScannerText = (value) => String(value || '').normalize('NFKC').toUpperCase().replace(/[^A-Z0-9]/g, '');
 const isScannableCode = (value) => ASIN_RE.test(value) || (/^\d{8,14}$/.test(value) && isValidGtin(value));
@@ -25,12 +26,8 @@ const keepaProductUrl = (asin) => 'https://keepa.com/#!product/5-' + encodeURICo
 // 表示期間（30日・90日…）の左端。全期間は 0
 const rangeStart = () => (state.rangeDays ? Date.now() - state.rangeDays * DAY_MS : 0);
 
-// グラフの目盛り・吹き出しの数字の書き方
-const FMT = {
-  yen: (v) => '¥' + Math.round(v).toLocaleString('ja-JP'),
-  rank: (v) => '#' + Math.round(v).toLocaleString('ja-JP'),
-  people: (v) => Math.round(v) + '人',
-};
+// 出品者数のグラフの目盛り。人数なので小数は出さない（表の平均は people で小数1桁まで出す）
+const wholePeople = (v) => Math.round(v) + '人';
 
 /**
  * 要素を組み立てる。h('a', { class: 'x', href, onclick }, '文字', 子要素…)
@@ -87,6 +84,8 @@ const state = {
   foundBy: null,         // 商品名から探し直したときの手がかり（JANと一致する保証が無いことを出し続ける）
   verdict: null,         // 今の判定と利益（履歴に保存するときに使う）
   profit: null,
+  query: null,           // 今の検索（「もう一度調べる」で引き直す）
+  returnTo: 'scan',      // 設定画面の「戻る」の行き先
   gasHasKeepaKey: null,  // GASにKeepaキーが登録済みか（null = まだ訊いていない）
   gasVersion: '',
   gasError: '',
@@ -98,8 +97,8 @@ function destroyCharts(list) {
   return [];
 }
 
-// 引いたことのある商品。バリエーション一覧を開き直しても、同じASINでトークンを使わない
-const productCache = new Map();
+// 最近引いた商品。バリエーション一覧を開き直しても、同じASINでトークンを使わない
+const productCache = new RecentMap({ max: 120, ttlMs: 30 * 60 * 1000 });
 function rememberProducts(products) {
   for (const p of products || []) if (p && p.asin) productCache.set(p.asin, p);
 }
@@ -125,7 +124,7 @@ function takePrefetched(kind, key, start) {
 
 function init() {
   $('app-version').textContent = 'v' + APP_VERSION;
-  state.rangeDays = state.settings.rangeDays || 90;
+  state.rangeDays = state.settings.rangeDays;
 
   adoptGasUrlFromLink();
   window.addEventListener('hashchange', () => {
@@ -145,6 +144,7 @@ function init() {
   renderHistory();
   checkSetup();
   syncFromGas();
+  followOtherTabs();
 
   if ('serviceWorker' in navigator) {
     // 初めて入れたときの clients.claim() でも controllerchange が来る。
@@ -159,10 +159,35 @@ function init() {
       const checkForUpdates = () => reg.update().catch(() => {});
       checkForUpdates();
       document.addEventListener('visibilitychange', () => {
-        if (!document.hidden) checkForUpdates();
+        if (document.hidden) return;
+        checkForUpdates();
+        reloadIfIdle();
       });
     }).catch(() => { /* オフライン化は無くても動く */ });
   }
+}
+
+// 設定を一部だけ変えて保存する。保存できたかを返す
+function updateSettings(patch) {
+  const { settings, saved } = store.patchSettings(state.settings, patch);
+  state.settings = settings;
+  return saved;
+}
+
+// 別のタブで設定や履歴を変えたら、このタブにも反映する
+function followOtherTabs() {
+  window.addEventListener('storage', (ev) => {
+    if (ev.key === null || ev.key === store.HISTORY_KEY) renderHistory();
+    if (ev.key === null || ev.key === store.SETTINGS_KEY) {
+      const before = state.settings;
+      state.settings = store.loadSettings();
+      applyTheme();
+      applyDensity();
+      applySettingsToResult(before);
+      checkSetup();
+      if (state.settings.gasUrl !== before.gasUrl) syncFromGas();
+    }
+  });
 }
 
 // この端末で直接Keepaを叩くためのキー。手入力したときだけ存在する。
@@ -205,14 +230,17 @@ function adoptGasUrlFromLink() {
       const rest = params.toString();
       history.replaceState(null, '', location.pathname + (rest ? '?' + rest : '') + (fragment.has('gas') ? '' : location.hash));
     }
-    if (gas && /^https:\/\/script\.google\.com\//.test(gas)) {
-      state.settings.gasUrl = gas;
-      if (!store.saveSettings(state.settings)) {
-        $('transfer-import-note').hidden = false;
-      }
-      return true;
-    }
-  } catch (e) { /* 取り込めなくても手入力で使える */ }
+    if (!gas || !/^https:\/\/script\.google\.com\//.test(gas)) return false;
+    // 接続先が変わると、相場も出品規制も別の相手の返事になる。設定済みの端末では、
+    // リンクを開いただけで黙って切り替えない
+    const current = state.settings.gasUrl;
+    if (current && current !== gas && !confirm('このリンクの接続先（GAS）に切り替えますか？\n'
+      + '自分で作ったリンクでなければ「キャンセル」を押してください。今の接続先をそのまま使います。')) return false;
+    if (!updateSettings({ gasUrl: gas })) $('transfer-import-note').hidden = false;
+    return true;
+  } catch (e) {
+    return false;   // 取り込めなくても手入力で使える
+  }
 }
 
 // 設定が足りないときは、何が足りないかを最初の画面で言う
@@ -233,22 +261,40 @@ function checkSetup() {
   box.hidden = true;
 }
 
+const VIEWS = ['scan', 'result', 'settings'];
+
 function showView(name) {
   clearReaderBuffer();
-  // 画面を切り替えたら、待っている検索の応答はもう表示しない（入力ミスのエラー表示も含む）
-  state.lookupRequest++;
-  if (name !== 'result') state.explorerRequest++;
-  for (const v of ['scan', 'result', 'settings']) {
-    $('view-' + v).hidden = v !== name;
-  }
+  // 見えていないカメラを動かし続けない（電池を食うだけでなく、写った別のバーコードで画面が勝手に変わる）
+  if (name !== 'scan') stopCamera({ keepFlag: true });
+  for (const v of VIEWS) $('view-' + v).hidden = v !== name;
   window.scrollTo(0, 0);
   reloadIfIdle();
 }
 
-// 新しい版への切り替えは、スキャン画面にいるときだけ。
-// 結果画面で入れかけた仕入値や、設定画面の入力を読み直しで消さない
+// 待っている検索の応答を、もう表示しない（スキャン画面へ戻る・入力ミスのエラーを出すとき）。
+// 設定画面を開くだけなら捨てない。戻ったときに結果が出ているように
+function dropPending() {
+  state.lookupRequest++;
+  state.explorerRequest++;
+}
+
+function backToScan() {
+  dropPending();
+  showView('scan');
+}
+
+function openSettings() {
+  state.returnTo = $('view-result').hidden ? 'scan' : 'result';
+  fillSettingsForm();
+  showView('settings');
+}
+
+// 新しい版への切り替えは、スキャン画面で手が空いているときだけ。結果画面で入れかけた仕入値、
+// 設定画面の入力、読み取り中のカメラ、打ちかけのJANを、読み直しで消さない
 function reloadIfIdle() {
-  if (reloadWhenIdle && !$('view-scan').hidden) location.reload();
+  const busy = $('view-scan').hidden || !$('scanner-frame').hidden || $('input-code').value;
+  if (reloadWhenIdle && !busy) location.reload();
 }
 
 /* ============================ スキャン画面 ============================ */
@@ -256,7 +302,7 @@ function reloadIfIdle() {
 function bindScanView() {
   bindKeyboardReader();
   $('btn-start-cam').addEventListener('click', startCamera);
-  $('btn-stop-cam').addEventListener('click', stopCamera);
+  $('btn-stop-cam').addEventListener('click', () => { stopCamera(); reloadIfIdle(); });
   $('btn-torch').addEventListener('click', toggleTorch);
 
   $('input-photo').addEventListener('change', async (ev) => {
@@ -268,8 +314,7 @@ function bindScanView() {
       const code = await decodeImageFile(file);
       lookup({ code });
     } catch (e) {
-      showView('result');
-      showError(errorText(e));
+      showInputError(errorText(e));
     }
   });
 
@@ -306,11 +351,58 @@ function bindScanView() {
     renderHistory();
   });
 
-  $('btn-settings').addEventListener('click', () => { fillSettingsForm(); showView('settings'); });
+  $('btn-settings').addEventListener('click', () => { if ($('view-settings').hidden) openSettings(); });
   $('setup-manually').addEventListener('click', () => {
-    $('btn-settings').click();
+    openSettings();
     $('set-gas').focus();
   });
+}
+
+// キー1つ分の英数字。日本語入力がキーを変えてしまう端末では、押した場所（code）から読む
+function readerChar(ev) {
+  const char = normalizeScannerText(ev.key);
+  if (/^[A-Z0-9]$/.test(char)) return char;
+  const code = ev.code || '';
+  if (/^Key[A-Z]$/.test(code)) return code.slice(3);
+  if (/^(Digit|Numpad)[0-9]$/.test(code)) return code.slice(-1);
+  return '';
+}
+
+// 金額の欄（仕入値・売価・手数料）。ここにカーソルがあるままリーダーで次の商品を読むと、
+// バーコードの数字が金額の後ろに足されてしまう
+const MONEY_FIELDS = '#cand-cost, #in-cost, #in-price, #in-referral, #in-fba, #in-other';
+const READER_GAP_MS = 60;    // リーダーは1文字5〜50ミリ秒で送る。人はこの速さで3文字続けて打てない
+const READER_STALL_MS = 500; // 途中で空くことのある間（店内のBluetoothは、ときどき一瞬途切れる）
+let burst = null;            // 金額の欄に続けて届いているキー { field, text, before, at, timer }
+
+// リーダーの速さで始まり、8文字以上続いたら読み取りとみなす。欄を読む前の金額に戻し、
+// 正しいJAN/ASINなら検索する。手で打った金額は、今までどおりそのまま入る
+function watchMoneyField(ev, field) {
+  if (ev.key === 'Shift') return;   // リーダーは大文字の前に Shift を送る
+  // 端末が重いと処理が遅れてまとめて届くので、処理した時刻ではなくキーが届いた時刻で測る
+  const gap = burst && burst.field === field ? ev.timeStamp - burst.at : Infinity;
+  const continues = gap < (burst && burst.text.length >= 3 ? READER_STALL_MS : READER_GAP_MS);
+  const finish = () => {
+    const { text, before } = burst;
+    clearTimeout(burst.timer);
+    burst = null;
+    if (text.length < 8) return false;
+    field.value = before;
+    field.dispatchEvent(new Event('input'));   // 金額が変わったので、利益も計算し直す
+    if (isScannableCode(text)) submitCode(text);
+    return true;
+  };
+  if (continues && (ev.key === 'Enter' || ev.key === 'Tab')) {
+    if (finish()) { ev.preventDefault(); ev.stopPropagation(); }   // 欄の「Enterで閉じる」は人が打ったときだけ
+    return;
+  }
+  if (burst) clearTimeout(burst.timer);
+  const char = readerChar(ev);
+  if (!char) { burst = null; return; }   // 1文字消す・カーソルを動かす、は人の操作
+  if (!continues) burst = { field, text: '', before: field.value };
+  burst.text += char;
+  burst.at = ev.timeStamp;
+  burst.timer = setTimeout(finish, READER_STALL_MS);   // 最後にEnterを送らないリーダー
 }
 
 // USB/BluetoothのHIDバーコードリーダーはキー入力として届く。
@@ -318,15 +410,16 @@ function bindScanView() {
 function bindKeyboardReader() {
   document.addEventListener('keydown', (ev) => {
     if (!$('view-settings').hidden || ev.ctrlKey || ev.altKey || ev.metaKey || ev.repeat) return;
-    const target = ev.target;
-    if (target instanceof Element && (target.closest('input, textarea, select, [contenteditable]'))) return;
-    if ($('view-scan').hidden && $('view-result').hidden) return;
+    const target = ev.target instanceof Element ? ev.target : document.body;
+    const field = target.closest(MONEY_FIELDS);
+    if (field) return watchMoneyField(ev, field);
+    if (target.closest('input, textarea, select, [contenteditable]')) return;
 
     if (ev.key === 'Enter' || ev.key === 'Tab') {
       if (!readerBuffer) return;
       // リーダーは文字の直後にEnter/Tabを送る。間が空いたのは人の操作なので、
       // 読み残しの断片で検索せず、Tabでのフォーカス移動も邪魔しない
-      if (performance.now() - readerLastKeyAt > 1000) {
+      if (ev.timeStamp - readerLastKeyAt > 1000) {
         clearReaderBuffer();
         $('input-code').value = '';
         return;
@@ -335,22 +428,19 @@ function bindKeyboardReader() {
       const code = readerBuffer;
       clearReaderBuffer();
       $('input-code').value = '';
+      // 結果画面で、欄を選ばずに金額を打ってEnterを押しただけのとき。8文字未満のJAN/ASINは無いので、
+      // 「JANに見えません」のエラーで見ている結果を消さない
+      if (code.length < 8 && $('view-scan').hidden) return;
       submitCode(code);
       return;
     }
 
-    let char = normalizeScannerText(ev.key);
-    if (char.length !== 1) {
-      const code = ev.code || '';
-      if (/^Key[A-Z]$/.test(code)) char = code.slice(3);
-      else if (/^(Digit|Numpad)[0-9]$/.test(code)) char = code.slice(-1);
-    }
-    if (!/^[A-Z0-9]$/.test(char)) return;
+    const char = readerChar(ev);
+    if (!char) return;
     ev.preventDefault();
-    const now = performance.now();
-    if (now - readerLastKeyAt > 1000 || readerBuffer.length >= 32) readerBuffer = '';
+    if (ev.timeStamp - readerLastKeyAt > 1000 || readerBuffer.length >= 32) readerBuffer = '';
     readerBuffer += char;
-    readerLastKeyAt = now;
+    readerLastKeyAt = ev.timeStamp;
     $('input-code').value = readerBuffer;
     clearTimeout(readerTimer);
     readerTimer = setTimeout(() => {
@@ -369,20 +459,25 @@ function submitCode(raw) {
   if (ASIN_RE.test(value)) return lookup({ asin: value.toUpperCase() });
   const code = normalizeCode(value);
   if (/^\d{8,14}$/.test(code)) {
-    if (!isValidGtin(code)) {
-      showView('result');
-      showError(`「${value}」はJANの検算が合いません。入力を確認してください。`);
-      return;
-    }
+    if (!isValidGtin(code)) return showInputError(`「${value}」はJANの検算が合いません。入力を確認してください。`);
     return lookup({ code });
   }
+  showInputError(`「${raw}」はJANコードにもASINにも見えません。`);
+}
+
+// 読み取り・入力のまちがい。調べ直しても同じなので「もう一度調べる」は出さない
+function showInputError(msg) {
+  dropPending();
+  $('candidates').hidden = true;
+  $('fallback-note').hidden = true;
   showView('result');
-  showError(`「${raw}」はJANコードにもASINにも見えません。`);
+  showError(msg);
 }
 
 async function startCamera() {
   // iOSは「操作の中」で作ったAudioContextしか鳴らせないので、ここで解錠しておく
   unlockFeedbackAudio();
+  showScanNotice('');
   $('scanner-frame').hidden = false;
   try {
     if (!state.scanner) {
@@ -402,11 +497,14 @@ async function startCamera() {
   } catch (e) {
     $('scanner-frame').hidden = true;
     state.cameraWasOn = false;
-    const msg = errorText(e);
-    $('setup-warning').hidden = false;
-    $('setup-warning').textContent = 'カメラを開けませんでした: ' + msg
-      + '（「写真を撮って読む」か、JAN直接入力なら使えます）';
+    showScanNotice(`カメラを開けませんでした: ${errorText(e)}（「写真を撮って読む」か、JAN直接入力なら使えます）`);
   }
+}
+
+// スキャン画面のお知らせ（カメラが開けない・履歴を保存できない）。空なら消す
+function showScanNotice(text) {
+  $('scan-notice').hidden = !text;
+  $('scan-notice').textContent = text;
 }
 
 function stopCamera(opts) {
@@ -436,14 +534,19 @@ function keepaOpts() {
   };
 }
 
+/**
+ * 商品を調べて結果画面に出す。
+ *   query: { code: JAN } / { asin } 。履歴から開き直すときは { asin, jan, cost }
+ *   （買取照会のためのJANと、前に入れた仕入値を持ち越す）
+ */
 async function lookup(query) {
+  dropPending();
   showView('result');
-  const request = ++state.lookupRequest;
-  state.explorerRequest++;
+  const request = state.lookupRequest;
+  state.query = query;
   for (const id of ['error-box', 'fallback-note', 'candidates', 'result']) $(id).hidden = true;
   setLoading('Keepaに問い合わせ中…');
 
-  // 履歴から開き直すときはASINで引くが、買取照会のためにJANは持ち越す
   const jan = query.code || query.jan || '';
   state.jan = jan;
   state.foundBy = null;
@@ -452,16 +555,16 @@ async function lookup(query) {
   if (KAITORI_JAN.test(jan)) prefetch('kaitori', jan, () => fetchKaitoriHistory(jan, gasUrl));
   if (query.asin) prefetch('restriction', query.asin, () => fetchRestriction(query.asin, gasUrl));
 
-  $('cand-cost').value = '';   // 候補共通の仕入値は、別の商品を読んだら消す
+  $('cand-cost').value = query.cost || '';   // 前の商品で入れた候補共通の仕入値は消す
   try {
-    const { products } = await fetchProducts(query, keepaOpts());
+    const { products } = await fetchProducts({ code: query.code, asin: query.asin }, keepaOpts());
     if (request !== state.lookupRequest) return;   // 待っている間に次の商品を読んだ
     rememberProducts(products);
 
     if (products.length === 0) {
       // JANがKeepaに無い商品は珍しくないので、商品名から探し直す
       if (query.code) return await lookupByName(query.code, request);
-      showError(`${query.asin} の情報を取得できませんでした。`);
+      showError(`${query.asin} の情報を取得できませんでした。`, { retry: true });
       return;
     }
     if (products.length > 1) {
@@ -472,7 +575,7 @@ async function lookup(query) {
     await showProduct(products[0]);
   } catch (e) {
     if (request !== state.lookupRequest) return;
-    showError(errorText(e));
+    showError(errorText(e), { retry: true });
   }
 }
 
@@ -491,7 +594,7 @@ async function lookupByName(code, request) {
   } catch (e) {
     if (request !== state.lookupRequest) return;
     showError(`JAN ${code} はKeepaに登録がありませんでした。`
-      + `商品名からの検索もできません（${errorText(e)}）`);
+      + `商品名からの検索もできません（${errorText(e)}）`, { retry: true });
     return;
   }
   if (request !== state.lookupRequest) return;
@@ -521,7 +624,7 @@ async function lookupByName(code, request) {
     showCandidates(products.slice(0, 12), found);
   } catch (e) {
     if (request !== state.lookupRequest) return;
-    showError(errorText(e));
+    showError(errorText(e), { retry: true });
   }
 }
 
@@ -588,11 +691,11 @@ function candidateCharts(p) {
   const box = h('div', { class: 'candidate-charts' }, legend, priceCanvas, rankCanvas,
     sellerChart(p, state.candidateCharts), externalLink(keepaProductUrl(p.asin), 'Keepaで開く', 'keepa-open'));
 
-  const price = new TimeChart(priceCanvas, { format: FMT.yen, minHeight: 0 });
-  const rank = new TimeChart(rankCanvas, { format: FMT.rank, invertY: true, minHeight: 0 });
-  price.setSeries(priceSeries);
-  rank.setSeries(rankSeries);
-  state.candidateCharts.push(price, rank);
+  const priceChart = new TimeChart(priceCanvas, { format: yen, minHeight: 0 });
+  const rankChart = new TimeChart(rankCanvas, { format: rank, invertY: true, minHeight: 0 });
+  priceChart.setSeries(priceSeries, timeDomain(p));
+  rankChart.setSeries(rankSeries, timeDomain(p));
+  state.candidateCharts.push(priceChart, rankChart);
   return box;
 }
 
@@ -609,15 +712,17 @@ function sellerChart(p, owner) {
   ];
   const legend = h('div', { class: 'legend' }, legendItems(series));
   const canvas = chartCanvas(80, `${p.title || p.asin} の新品出品者数の推移`);
-  const chart = new TimeChart(canvas, { format: FMT.people, minHeight: 0 });
-  chart.setSeries(series);
+  const chart = new TimeChart(canvas, { format: wholePeople, minHeight: 0 });
+  chart.setSeries(series, timeDomain(p));
   owner.push(chart);
   return h('div', { class: 'seller-chart' }, legend, canvas);
 }
 
 // 手残り（カートが無ければ新品の値段で計算）。候補の上の「仕入値」を入れると、利益・率・ROIを出す
+const moneyRowProduct = new WeakMap();   // どの行がどの商品か。行が消えれば一緒に消える
 function moneyRow(p) {
-  const row = h('div', { class: 'money-row', dataset: { asin: p.asin } });
+  const row = h('div', { class: 'money-row' });
+  moneyRowProduct.set(row, p);
   renderMoney(row, p);
   return row;
 }
@@ -633,14 +738,16 @@ function renderMoney(row, p) {
   const f = calcProfit({
     price, cost,
     otherCost: state.settings.defaultOtherCost || 0,
-    referralPercent: p.referralPercent ?? 0,
-    fbaFee: p.fbaFee ?? 0,
+    referralPercent: p.referralPercent,
+    fbaFee: p.fbaFee,
     includeReferralTax: state.settings.includeReferralTax !== false,
   });
   const priceText = `${p.current.buyBox ? 'カート' : '新品'}${yen(price)}`;
-  const feeGap = p.referralPercent === null || p.fbaFee === null ? '（手数料の一部が分からない）' : '';
+  const feeGap = f.feesUnknown.length ? `（${f.feesUnknown.join('と')}が分からないので、実際はこれより少ない）` : '';
   if (cost) {
-    row.className = 'money-row is-' + (f.profit > 0 ? 'good' : 'critical');
+    // 手数料が分からないのに緑で「利益が出る」と見せない
+    const tone = f.profit <= 0 ? ' is-critical' : (feeGap ? '' : ' is-good');
+    row.className = 'money-row' + tone;
     row.replaceChildren(
       h('strong', { class: 'money-main' }, `利益 ${yen(f.profit)}`),
       h('span', { class: 'money-chip' }, `率 ${f.marginPct === null ? '—' : f.marginPct.toFixed(1) + '%'}`),
@@ -655,10 +762,7 @@ function renderMoney(row, p) {
 }
 
 function refreshMoneyRows() {
-  document.querySelectorAll('.money-row[data-asin]').forEach((row) => {
-    const p = productCache.get(row.dataset.asin);
-    if (p) renderMoney(row, p);
-  });
+  document.querySelectorAll('.money-row').forEach((row) => renderMoney(row, moneyRowProduct.get(row)));
 }
 
 function compactTable(p) {
@@ -702,7 +806,7 @@ function candidateStats(p) {
 
 function hasVariationsHint(product) {
   return product.productType === 5
-    || variationEntries(product.raw && product.raw.variations).length > 1
+    || variationEntries(product.variations).length > 1
     || (ASIN_RE.test(product.parentAsin || '') && product.parentAsin !== product.asin);
 }
 
@@ -781,25 +885,27 @@ function graphCard({ asin, title, subtitle, product }) {
   return card;
 }
 
-// バリエーションの数字をまとめて1回で引く（カートと評価は頼まないので1件1トークン）。
+// バリエーションの数字をまとめて1回で引く（カートは頼まないので1件1トークン）。
 // 引いたことのあるASINは引き直さない
 async function fillVariantCards(cards, asins, request) {
-  const missing = asins.filter((asin) => !productCache.has(asin));
+  const known = new Map(asins.map((asin) => [asin, productCache.get(asin)]).filter(([, p]) => p));
+  const missing = asins.filter((asin) => !known.has(asin));
   let failure = '';
   if (missing.length) {
     const waiting = `Keepaの数字を取得中…（${missing.length}件・1件1トークン）`;
-    cards.forEach((card, i) => { if (!productCache.has(asins[i])) card.setStatus(waiting); });
+    cards.forEach((card, i) => { if (!known.has(asins[i])) card.setStatus(waiting); });
     try {
       const { products } = await fetchProducts({ asin: missing.join(',') },
-        { ...keepaOpts(), buybox: false, rating: false, offers: false });
+        { ...keepaOpts(), buybox: false, offers: false });
       rememberProducts(products);
+      for (const p of products) known.set(p.asin, p);
     } catch (error) {
       failure = errorText(error);
     }
     if (request !== state.explorerRequest) return;
   }
   cards.forEach((card, i) => {
-    const p = productCache.get(asins[i]);
+    const p = known.get(asins[i]);
     if (p) card.fill(p);
     else card.setStatus(failure ? `数字を取得できませんでした（${failure}）。グラフだけ表示しています` : 'Keepaにこの商品の数字がありませんでした');
   });
@@ -834,7 +940,7 @@ async function searchByModel(model, source) {
 
 async function showVariations(product) {
   const request = ++state.explorerRequest;
-  let entries = variationEntries(product.raw && product.raw.variations);
+  let entries = variationEntries(product.variations);
   const list = openExplorer('バリエーション別のKeepaグラフ', entries.length > 1
     ? 'バリエーションを表示中…'
     : '親ASINをKeepaで確認中…（追加トークンを使用します）');
@@ -843,14 +949,14 @@ async function showVariations(product) {
       const parentAsin = ASIN_RE.test(product.parentAsin || '') ? product.parentAsin : product.asin;
       // 開き直したときは、この画面で一度引いた親の一覧を使う（トークンを使わない）
       const cached = productCache.get(parentAsin);
-      entries = variationEntries(cached && cached.raw.variations);
+      entries = variationEntries(cached && cached.variations);
       if (entries.length < 2) {
         // 明示的に一覧を開いた時だけlive offersを使い、親の最新バリエーションを取得する。
         const response = await fetchProducts({ asin: parentAsin }, { ...keepaOpts(), offers: true });
         if (request !== state.explorerRequest) return;
         rememberProducts(response.products);
         const parent = response.products.find((p) => p.asin === parentAsin);
-        entries = variationEntries(parent && parent.raw.variations);
+        entries = variationEntries(parent && parent.variations);
       }
     }
     if (request !== state.explorerRequest) return;
@@ -956,7 +1062,7 @@ function renderProduct(p) {
   ].join(' / ') + '。';
 
   renderStats(p);
-  setRange(state.rangeDays);
+  drawCharts();
 }
 
 async function loadKaitoriHistory(jan) {
@@ -970,8 +1076,9 @@ async function loadKaitoriHistory(jan) {
 
   $('kaitori-jan').textContent = `JAN ${jan}`;
   $('kaitori-note').textContent = '買取価格を確認中…';
+  $('kaitori-note').className = 'kaitori-best is-unknown';
+  for (const id of ['kaitori-last', 'kaitori-search', 'kaitori-chart-box']) $(id).hidden = true;
   $('kaitori-history-note').textContent = '';
-  $('kaitori-chart-box').hidden = true;
   state.charts.kaitori.setSeries([]);
 
   const result = await takePrefetched('kaitori', jan, () => fetchKaitoriHistory(jan, state.settings.gasUrl));
@@ -981,40 +1088,24 @@ async function loadKaitoriHistory(jan) {
 }
 
 function renderKaitori(result) {
-  const note = $('kaitori-note');
-  const historyNote = $('kaitori-history-note');
-  const chartBox = $('kaitori-chart-box');
-
-  if (!result) {
-    note.textContent = '買取価格を取得できませんでした。GASのURLと接続状態を確認してください。';
-    historyNote.textContent = '';
-    chartBox.hidden = true;
-    state.charts.kaitori.setSeries([]);
-    return;
-  }
-
-  const best = result.best;
-  note.textContent = best
-    ? `現在の買取最高 ${yen(Number(best.price))}${best.shop ? `（${best.shop}）` : ''}`
-    : '現在の買取価格は見つかりませんでした。';
+  const { text, known, last } = describeKaitori(result);
+  $('kaitori-note').textContent = text;
+  $('kaitori-note').className = 'kaitori-best' + (known ? '' : ' is-unknown');
+  $('kaitori-last').hidden = !last;
+  $('kaitori-last').textContent = last;
+  $('kaitori-search').hidden = known;   // 自動で取れないときは、人が開いて調べられるようにする
 
   const since = rangeStart();
-  const points = (result.points || [])
-    .filter((p) => Number.isFinite(Number(p.t)) && Number(p.v) > 0 && Number(p.t) >= since)
-    .map((p) => ({ t: Number(p.t), v: Number(p.v), shop: p.shop || '' }))
-    .sort((a, b) => a.t - b.t);
-
-  if (points.length < 2) {
-    chartBox.hidden = true;
-    historyNote.textContent = '価格推移は「買取履歴」が2日分以上たまると表示されます。';
-    state.charts.kaitori.setSeries([]);
-    return;
-  }
-
-  chartBox.hidden = false;
-  historyNote.textContent = `${points.length}日分の最高買取価格`;
-  const series = [{ key: 'kaitori', label: '買取最高値', color: chartColor('kaitori'), points }];
-  state.charts.kaitori.setSeries(series);
+  const points = kaitoriPoints(result).filter((p) => p.t >= since);
+  const drawable = points.length >= 2;
+  $('kaitori-chart-box').hidden = !drawable;
+  $('kaitori-history-note').textContent = drawable
+    ? `${points.length}日分の最高買取価格`
+    : '価格推移は「買取履歴」が2日分以上たまると表示されます。';
+  // 毎日の記録なので、最後の記録より後は分からない（hold: false で線を伸ばさない）
+  const series = [{ key: 'kaitori', label: '買取最高値', color: chartColor('kaitori'), points, hold: false }];
+  state.charts.kaitori.setSeries(drawable ? series : [],
+    drawable ? { from: since || points[0].t, to: Date.now() } : null);
   $('legend-kaitori').replaceChildren(...legendItems(series));
 }
 
@@ -1039,8 +1130,6 @@ function renderStats(p) {
  */
 function averageTableHtml(p, { compact = false } = {}) {
   const a = averageSummary(p);
-  const rank = (v) => (v === null || v === undefined ? '—' : '#' + num(Math.round(v)));
-  const people = (v) => (v === null || v === undefined ? '—' : `${Math.round(v * 10) / 10}人`);
   const rate = (v) => (v === null || v === undefined ? '—' : `${Math.round(v)}%`);
   const cols = compact ? ['d30', 'd90'] : ['d7', 'd30', 'd90'];
   const heads = compact ? { d30: '30日', d90: '90日' } : { d7: '7日平均', d30: '30日平均', d90: '90日平均' };
@@ -1097,28 +1186,26 @@ function renderProfitAndVerdict() {
   $('bd-referral').textContent = '-' + yen(profit.referralFee);
   $('bd-fba').textContent = '-' + yen(profit.fbaFee);
   $('bd-other').textContent = '-' + yen(profit.otherCost);
-  $('bd-net').textContent = yen(profit.net);
+  const priced = profit.price > 0;
+  $('bd-net').textContent = priced ? yen(profit.net) : '—';
   $('bd-cost').textContent = profit.cost ? '-' + yen(profit.cost) : '—';
 
   // 粗利は判定の下（すぐ見る用）と内訳の最後（計算の確かめ用）の2か所
-  const tone = profit.cost ? (profit.profit > 0 ? 'is-good' : 'is-critical') : '';
+  // 手数料が分からないのに緑で「利益が出る」と見せない。売価が分からなければ計算そのものを出さない
+  const calculable = priced && profit.cost > 0;
+  const tone = !calculable ? '' : profit.profit <= 0 ? 'is-critical' : (profit.feesUnknown.length ? '' : 'is-good');
   for (const id of ['bd-profit', 'bd-gross']) {
-    $(id).textContent = profit.cost ? yen(profit.profit) : '—';
+    $(id).textContent = calculable ? yen(profit.profit) : '—';
     $(id).className = tone;
   }
-  $('bd-margin').textContent = profit.marginPct === null || !profit.cost ? '—' : profit.marginPct.toFixed(1) + '%';
-  $('bd-roi').textContent = profit.roiPct === null ? '—' : profit.roiPct.toFixed(0) + '%';
+  $('bd-margin').textContent = calculable ? profit.marginPct.toFixed(1) + '%' : '—';
+  $('bd-roi').textContent = calculable ? profit.roiPct.toFixed(0) + '%' : '—';
   // 仕入値を入れる前は「— — —」を並べず、上限だけ出す
-  $('cost-result').hidden = !profit.cost;
-  $('cost-limit').textContent = costLimitText(profit);
+  $('cost-result').hidden = !calculable;
+  renderCostLimit(profit);
 
   renderRestriction(state.restriction);
-  const verdict = judge(p, profit, state.restriction, {
-    minMarginPct: Number(state.settings.minMarginPct),
-    minProfitYen: Number(state.settings.minProfitYen),
-    minDrops30: Number(state.settings.minDrops30),
-    maxCountNew: Number(state.settings.maxCountNew),
-  });
+  const verdict = judge(p, profit, state.restriction, thresholds());
   state.verdict = verdict;
   state.profit = profit;
 
@@ -1129,14 +1216,30 @@ function renderProfitAndVerdict() {
   $('reasons').replaceChildren(...verdict.reasons.map((r) => h('li', { class: 'r-' + r.level }, r.text)));
 }
 
-// 仕入れてよい上限。設定の「目標利益率」と「最低粗利」を両方満たす仕入値の最大（棚の前で値札と見比べる用）
-function costLimitText(profit) {
-  if (!profit.price) return '売価が分からないので、仕入値の上限を出せません（手数料の欄に売価を入れてください）';
-  const minMargin = Number(state.settings.minMarginPct) || 0;
-  const minProfit = Number(state.settings.minProfitYen) || 0;
-  const goal = `利益率${minMargin}%・粗利${yen(minProfit)}以上`;
-  const limit = Math.floor(profit.net - Math.max(minProfit, (profit.price * minMargin) / 100));
-  return limit > 0 ? `${goal}なら、仕入値 ${yen(limit)} まで` : `この売価では、${goal}に届きません`;
+// 設定画面の「仕入れ判定のライン」
+function thresholds() {
+  const { minMarginPct, minProfitYen, minDrops30, maxCountNew } = state.settings;
+  return {
+    minMarginPct: Number(minMarginPct) || 0,
+    minProfitYen: Number(minProfitYen) || 0,
+    minDrops30: Number(minDrops30) || 0,
+    maxCountNew: Number(maxCountNew) || 0,
+  };
+}
+
+// 目標を満たす仕入値の上限。出せないときは、何を入れれば出せるかを言い、その欄へ移るボタンを出す
+function renderCostLimit(profit) {
+  const th = thresholds();
+  const { limit, why } = costLimit(profit, th);
+  const goal = `利益率${th.minMarginPct}%・粗利${yen(th.minProfitYen)}以上`;
+  $('cost-limit').textContent = why === 'price' ? '売価が分からないので、仕入値の上限を出せません。'
+    : why === 'fees' ? `${profit.feesUnknown.join('と')}が分からないので、仕入値の上限を出せません（自己発送なら0を入れてください）。`
+      : limit > 0 ? `${goal}なら、仕入値 ${yen(limit)} まで` : `この売価では、${goal}に届きません`;
+  const missing = why === 'price' ? ['in-price', '売価を入れる']
+    : why === 'fees' ? [profit.feesUnknown[0] === '紹介料' ? 'in-referral' : 'in-fba', '手数料を入れる'] : null;
+  const button = $('btn-fill-missing');
+  button.hidden = !missing;
+  if (missing) [button.dataset.field, button.textContent] = missing;
 }
 
 /* ------------------------------ グラフ ------------------------------ */
@@ -1147,25 +1250,25 @@ function buildCharts() {
     c.setTooltipEl($('tip-' + name));
     return c;
   };
-  state.charts.price = chart('price', { format: FMT.yen });
-  state.charts.sellers = chart('sellers', { format: FMT.people });
+  state.charts.price = chart('price', { format: yen });
+  state.charts.sellers = chart('sellers', { format: wholePeople });
   // ランキングは数字が小さいほど良いので、上下を反転して「上＝売れている」にする
-  state.charts.rank = chart('rank', { format: FMT.rank, invertY: true });
-  state.charts.kaitori = chart('kaitori', { format: FMT.yen });
+  state.charts.rank = chart('rank', { format: rank, invertY: true });
+  state.charts.kaitori = chart('kaitori', { format: yen });
 
   for (const btn of $('range-tabs').querySelectorAll('button')) {
-    btn.addEventListener('click', () => setRange(Number(btn.dataset.days)));
+    btn.addEventListener('click', () => {
+      state.rangeDays = Number(btn.dataset.days);
+      updateSettings({ rangeDays: state.rangeDays });
+      drawCharts();
+    });
   }
 }
 
-function setRange(days) {
-  state.rangeDays = days;
-  state.settings.rangeDays = days;
-  store.saveSettings(state.settings);
-  for (const btn of $('range-tabs').querySelectorAll('button')) {
-    btn.setAttribute('aria-pressed', String(Number(btn.dataset.days) === days));
-  }
-  drawCharts();   // 買取のグラフも drawCharts の中で描き直す
+// 横軸の範囲。どのグラフも「表示期間の始まり〜今」にそろえ、上下に並べて見比べられるようにする
+function timeDomain(p) {
+  const starts = Object.values(p.series).filter((s) => s.length).map((s) => s[0].t);
+  return { from: rangeStart() || Math.min(Date.now() - 90 * DAY_MS, ...starts), to: Date.now() };
 }
 
 // 線の色は意味ごとに固定（app.css の --c-*。カート＝青、新品＝赤紫、FBA＝青緑の破線、Amazon＝黄、
@@ -1204,8 +1307,7 @@ function applyTheme() {
 }
 
 function setTheme(theme) {
-  state.settings.theme = theme;
-  store.saveSettings(state.settings);
+  updateSettings({ theme });
   applyTheme();
 }
 
@@ -1250,11 +1352,16 @@ function renderKeepaGraph(p) {
   img.src = url;
 }
 
+// 表示期間に合わせて、結果画面のグラフと表をまとめて描き直す（買取のグラフも）
 function drawCharts() {
   const p = state.product;
   if (!p) return;
+  for (const btn of $('range-tabs').querySelectorAll('button')) {
+    btn.setAttribute('aria-pressed', String(Number(btn.dataset.days) === state.rangeDays));
+  }
   renderKeepaGraph(p);
   const since = rangeStart();
+  const domain = timeDomain(p);
   const cut = (s) => sliceSince(s, since);
 
   // keepa.comの3段（価格・ランキング・出品者数）と同じ中身。FBAは同じ色の破線で、元の線との関係が分かるように
@@ -1264,7 +1371,7 @@ function drawCharts() {
     { key: 'newFba', label: '新品FBA', color: chartColor('fba'), dashed: true, points: cut(p.series.newFba) },
     { key: 'amazon', label: 'Amazon本体', color: chartColor('amazon'), points: cut(p.series.amazon) },
   ];
-  state.charts.price.setSeries(priceSeries);
+  state.charts.price.setSeries(priceSeries, domain);
   // 凡例は色だけに頼らないための保険。線が1本でも出しておく
   $('legend-price').replaceChildren(...legendItems(priceSeries));
 
@@ -1272,15 +1379,15 @@ function drawCharts() {
     { key: 'countNew', label: '新品（合計）', color: chartColor('new'), points: cut(p.series.countNew) },
     { key: 'countNewFba', label: 'うちFBA', color: chartColor('fba'), dashed: true, points: cut(p.series.countNewFba) },
   ];
-  state.charts.sellers.setSeries(sellerSeries);
+  state.charts.sellers.setSeries(sellerSeries, domain);
   $('legend-sellers').replaceChildren(...legendItems(sellerSeries));
   state.charts.rank.setSeries([
     { key: 'rank', label: 'ランキング', color: chartColor('rank'), points: cut(p.series.rank) },
-  ]);
+  ], domain);
 
   if (state.kaitori) renderKaitori(state.kaitori);
 
-  renderDataTable(p, since);
+  renderDataTable(p, domain);
 }
 
 // 凡例。破線の線は凡例も破線にする。この期間にデータの無い線も「（なし）」と書いて残す
@@ -1294,53 +1401,36 @@ function legendItems(series) {
   });
 }
 
-// グラフが読めない/読みにくいときのための数値表。月ごとにまとめる
-function renderDataTable(p, since) {
-  const months = new Map();
-  const bucket = (key, series) => {
-    for (const pt of series) {
-      if (pt.v === null || pt.t < since) continue;
-      const d = new Date(pt.t);
-      const k = `${d.getFullYear()}/${String(d.getMonth() + 1).padStart(2, '0')}`;
-      if (!months.has(k)) months.set(k, {});
-      const row = months.get(k);
-      if (!row[key]) row[key] = [];
-      row[key].push(pt.v);
-    }
-  };
-  bucket('buyBox', p.series.buyBox);
-  bucket('countNew', p.series.countNew);
-  bucket('rank', p.series.rank);
-
-  const avg = (a) => (a && a.length ? a.reduce((x, y) => x + y, 0) / a.length : null);
-  const rows = [...months.entries()].sort((a, b) => a[0].localeCompare(b[0])).map(([k, v]) => `
-    <tr><td>${k}</td>
-    <td>${v.buyBox ? yen(Math.min(...v.buyBox)) : '—'}</td>
-    <td>${v.buyBox ? yen(avg(v.buyBox)) : '—'}</td>
-    <td>${v.countNew ? Math.round(avg(v.countNew)) + '人' : '—'}</td>
-    <td>${v.rank ? '#' + num(Math.round(avg(v.rank))) : '—'}</td></tr>`);
-
-  $('data-table').innerHTML = `<thead><tr>
-      <th>月</th><th>カート最安</th><th>カート平均</th><th>出品者数(平均)</th><th>ランキング(平均)</th>
-    </tr></thead><tbody>${rows.join('') || '<tr><td colspan="5">この期間のデータがありません</td></tr>'}</tbody>`;
+// グラフが読めない/読みにくいときのための数値表。月ごとの最安と、値が続いた時間で重みを付けた平均
+function renderDataTable(p, { from, to }) {
+  const [cart, sellers, ranks] = [p.series.buyBox, p.series.countNew, p.series.rank]
+    .map((series) => monthlySummary(series, from, to));
+  const months = [...new Set([...cart.keys(), ...sellers.keys(), ...ranks.keys()])].sort();
+  const rows = months.map((month) => {
+    const [c, n, r] = [cart, sellers, ranks].map((m) => m.get(month));
+    return `<tr><td>${month}</td><td>${c ? yen(c.min) : '—'}</td><td>${c ? yen(c.avg) : '—'}</td>`
+      + `<td>${n ? wholePeople(n.avg) : '—'}</td><td>${r ? rank(r.avg) : '—'}</td></tr>`;
+  });
+  $('data-table').innerHTML = '<thead><tr>'
+    + '<th>月</th><th>カート最安</th><th>カート平均</th><th>出品者数(平均)</th><th>ランキング(平均)</th></tr></thead>'
+    + `<tbody>${rows.join('') || '<tr><td colspan="5">この期間のデータがありません</td></tr>'}</tbody>`;
 }
 
 /* ============================ 結果画面の操作 ============================ */
 
 // 候補一覧の「コンパクト表示」（グラフと表を隠して数を並べる）。端末ごとに覚える
 function bindCandidateDensity() {
-  const button = $('candidate-density');
-  const apply = () => {
-    const compact = state.settings.compactCandidates === true;
-    $('candidate-list').classList.toggle('is-compact', compact);
-    button.setAttribute('aria-pressed', String(compact));
-  };
-  apply();
-  button.addEventListener('click', () => {
-    state.settings.compactCandidates = !state.settings.compactCandidates;
-    store.saveSettings(state.settings);
-    apply();
+  applyDensity();
+  $('candidate-density').addEventListener('click', () => {
+    updateSettings({ compactCandidates: !state.settings.compactCandidates });
+    applyDensity();
   });
+}
+
+function applyDensity() {
+  const compact = state.settings.compactCandidates === true;
+  $('candidate-list').classList.toggle('is-compact', compact);
+  $('candidate-density').setAttribute('aria-pressed', String(compact));
 }
 
 function bindResultView() {
@@ -1353,35 +1443,50 @@ function bindResultView() {
   // 候補共通の仕入値。入れるたびに、候補とバリエーションのカードの利益を出し直す
   $('cand-cost').addEventListener('input', refreshMoneyRows);
 
-  $('btn-back').addEventListener('click', () => showView('scan'));
+  $('btn-back').addEventListener('click', backToScan);
   $('btn-save').addEventListener('click', saveAndNext);
+  $('btn-retry').addEventListener('click', () => { if (state.query) lookup(state.query); });
+  // 売価や手数料が分からないとき、下の「手数料と手残り」の欄まで連れていく
+  $('btn-fill-missing').addEventListener('click', (ev) => {
+    const input = $(ev.currentTarget.dataset.field);
+    input.scrollIntoView({ block: 'center' });
+    input.focus({ preventScroll: true });
+  });
+  // 公式の検索ページにはJANを渡せないので、貼り付けられるようにコピーしておく
+  $('kaitori-search').href = KAITORI_SEARCH_URL;
+  $('kaitori-search').addEventListener('click', () => {
+    if (navigator.clipboard) navigator.clipboard.writeText(state.jan).catch(() => {});
+  });
 }
 
 function saveAndNext() {
   const p = state.product;
   if (!p) return;
-  // 仕入値が無いと「粗利」は手残りそのものになる。粗利として残さない
-  const costed = !!(state.profit && state.profit.cost);
-  store.addHistory({
+  // 仕入値が無いと「粗利」は手残りそのもの、売価が無いと赤字、手数料が分からないと多めの金額になる。
+  // どれも粗利として残さない
+  const { price, cost, feesUnknown } = state.profit;
+  const costed = cost > 0 && price > 0 && !feesUnknown.length;
+  const saved = store.addHistory({
     ts: Date.now(),
     jan: state.jan,
     asin: p.asin,
     title: p.title,
     image: p.image,
-    price: state.profit ? state.profit.price : null,
-    cost: costed ? state.profit.cost : null,
+    price: price || null,
+    cost: cost || null,
     profit: costed ? state.profit.profit : null,
     marginPct: costed ? state.profit.marginPct : null,
-    judgeLabel: state.verdict ? judgeLabel(state.verdict) : '',
-    judgeLevel: state.verdict ? state.verdict.level : '',
-    restriction: state.restriction ? state.restriction.status : '?',
+    judgeLabel: judgeLabel(state.verdict),
+    judgeLevel: state.verdict.level,
+    restriction: state.restriction.status,
     drops30: p.drops30,
     countNew: p.current.countNew,
   });
   renderHistory();
-  showView('scan');
+  backToScan();
   // 続けてスキャンできるよう、カメラを使っていたなら開き直す（新版への読み直し中は開かない）
   if (state.cameraWasOn && !reloadWhenIdle) startCamera();
+  showScanNotice(saved ? '' : '履歴を保存できませんでした。ブラウザの保存設定か、端末の空き容量を確認してください。');
 }
 
 // 読み込み中の表示。文字を渡すと出し、空なら消す
@@ -1390,27 +1495,34 @@ function setLoading(text) {
   if (text) $('loading-text').textContent = text;
 }
 
-function showError(msg) {
+// retry: 電波やKeepaのトークン切れなど、時間をおけば直るかもしれないとき「もう一度調べる」を出す
+function showError(msg, { retry = false } = {}) {
   setLoading('');
-  const box = $('error-box');
-  box.hidden = false;
-  box.textContent = msg;
+  $('error-text').textContent = msg;
+  $('btn-retry').hidden = !retry;
+  $('error-box').hidden = false;
   $('result').hidden = true;
 }
 
 /* ============================== 履歴 ============================== */
 
+const HISTORY_SHOWN = 50;   // 画面に出す件数。保存は300件まであり、CSVには全部入る
+
 function renderHistory() {
   const list = store.loadHistory();
   $('history-block').hidden = list.length === 0;
-  $('history-list').replaceChildren(...list.slice(0, 50).map((x) => h('li', { class: 'history-item' },
-    h('button', { type: 'button', class: 'history-open', onclick: () => lookup({ asin: x.asin, jan: x.jan }) },
-      x.image && h('img', { src: x.image, alt: '' }),
-      h('span', { class: 'history-main' },
-        h('span', { class: 'history-title' }, x.title || x.asin),
-        h('span', { class: 'history-sub' },
-          [x.asin, x.cost ? '粗利 ' + yen(x.profit) : '仕入値未入力', new Date(x.ts).toLocaleDateString('ja-JP')].join(' · ')))),
-    h('span', { class: 'history-badge badge-' + (x.judgeLevel || 'warning') }, x.judgeLabel || '—'))));
+  $('history-count').textContent = list.length > HISTORY_SHOWN
+    ? `${list.length}件のうち新しい${HISTORY_SHOWN}件（CSVには全部入ります）` : '';
+  $('history-list').replaceChildren(...list.slice(0, HISTORY_SHOWN).map((x) => {
+    const money = !x.cost ? '仕入値未入力' : Number.isFinite(x.profit) ? '粗利 ' + yen(x.profit) : '仕入値 ' + yen(x.cost);
+    return h('li', { class: 'history-item' },
+      h('button', { type: 'button', class: 'history-open', onclick: () => lookup({ asin: x.asin, jan: x.jan, cost: x.cost }) },
+        x.image && h('img', { src: x.image, alt: '' }),
+        h('span', { class: 'history-main' },
+          h('span', { class: 'history-title' }, x.title || x.asin),
+          h('span', { class: 'history-sub' }, [x.asin, money, new Date(x.ts).toLocaleDateString('ja-JP')].join(' · ')))),
+      h('span', { class: 'history-badge badge-' + (x.judgeLevel || 'warning') }, x.judgeLabel || '—'));
+  }));
 }
 
 function exportCsv() {
@@ -1418,7 +1530,7 @@ function exportCsv() {
   if (list.length === 0) return;
   const blob = new Blob([store.historyToCsv(list)], { type: 'text/csv;charset=utf-8' });
   const url = URL.createObjectURL(blob);
-  const a = h('a', { href: url, download: `asinスキャナ_${new Date().toISOString().slice(0, 10)}.csv` });
+  const a = h('a', { href: url, download: `asinスキャナ_${isoDate(Date.now())}.csv` });
   document.body.appendChild(a);
   a.click();
   a.remove();
@@ -1441,7 +1553,7 @@ function updateKeepaKeyStatus() {
     el.textContent = '上のGASのURLを入れると、GAS経由でKeepaを引けるようになります。';
   } else if (state.gasError) {
     el.className = 'key-status is-warn';
-    el.textContent = `GASに繋がりませんでした（${state.gasError}）。URLを確認してください。`;
+    el.textContent = `GASを確かめられません。${state.gasError}`;
   } else if (state.gasHasKeepaKey === false) {
     el.className = 'key-status is-warn';
     el.textContent = 'GASにKeepaキーが未登録です。仕入れSKUキャプチャの⚙でKeepaキーを保存してください。';
@@ -1495,11 +1607,11 @@ async function copySetupLink() {
 function bindSettingsView() {
   $('set-gas').addEventListener('input', refreshTransfer);
   $('copy-setup-link').addEventListener('click', copySetupLink);
-  $('btn-settings-back').addEventListener('click', () => showView('scan'));
+  $('btn-settings-back').addEventListener('click', () => showView(state.returnTo));
   $('form-settings').addEventListener('submit', (ev) => {
     ev.preventDefault();
-    state.settings = {
-      ...state.settings,
+    const before = state.settings;
+    const saved = updateSettings({
       keepaApiKey: $('set-keepa').value.trim(),
       gasUrl: $('set-gas').value.trim(),
       preferProxy: $('set-proxy').checked,
@@ -1510,8 +1622,8 @@ function bindSettingsView() {
       minProfitYen: Number($('set-profit').value) || 0,
       minDrops30: Number($('set-drops').value) || 0,
       maxCountNew: Number($('set-sellers').value) || 0,
-    };
-    const saved = store.saveSettings(state.settings);
+    });
+    applySettingsToResult(before);
     if (saved) $('transfer-import-note').hidden = true;
     $('settings-saved').textContent = saved ? '保存しました。' : 'このプロファイルに保存できませんでした。ブラウザの保存設定を確認してください。';
     $('settings-saved').hidden = false;
@@ -1520,6 +1632,18 @@ function bindSettingsView() {
     // GASのURLを入れ直したら、その場でKeepaキーを取りに行く
     syncFromGas();
   });
+}
+
+// 結果や候補を開いたまま設定を変えたら、判定・利益に反映する（「戻る」で元の画面へ戻れるため）。
+// 「その他費用」と消費税は商品ごとに手で変えられるので、既定値のままのときだけ差し替える
+function applySettingsToResult(before) {
+  refreshMoneyRows();
+  if (!state.product) return;
+  const now = state.settings;
+  if (Number($('in-other').value) === Number(before.defaultOtherCost || 0)) $('in-other').value = now.defaultOtherCost || 0;
+  if ($('in-tax').checked === (before.includeReferralTax !== false)) $('in-tax').checked = now.includeReferralTax !== false;
+  renderStats(state.product);
+  renderProfitAndVerdict();
 }
 
 init();

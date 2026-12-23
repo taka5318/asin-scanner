@@ -6,11 +6,12 @@
 //  （既定値に書くと公開サイトのソースから誰でも拾える）。
 // =====================================================================
 
-const SETTINGS_KEY = 'asinScanner.settings.v1';
-const HISTORY_KEY = 'asinScanner.history.v1';
+export const SETTINGS_KEY = 'asinScanner.settings.v1';
+export const HISTORY_KEY = 'asinScanner.history.v1';
 const HISTORY_LIMIT = 300;
+const RANGE_DAYS = [30, 90, 180, 0];   // グラフの期間。0 は全期間
 
-export const DEFAULT_SETTINGS = {
+const DEFAULT_SETTINGS = {
   // 手入力のKeepaキー。空でよい（空ならKeepaはGAS経由で引き、キーは端末に置かない）
   keepaApiKey: '',
   gasUrl: '',
@@ -27,29 +28,54 @@ export const DEFAULT_SETTINGS = {
   maxCountNew: 15,
 };
 
-export function loadSettings() {
+function write(key, value) {
   try {
-    const raw = localStorage.getItem(SETTINGS_KEY);
-    const saved = raw ? JSON.parse(raw) : {};
+    localStorage.setItem(key, JSON.stringify(value));
+    return true;
+  } catch (e) {
+    return false;   // 保存を止めているブラウザ・容量切れ
+  }
+}
+
+// 保存してある設定。無い・読めないときは null
+function readSettings() {
+  try {
+    const saved = JSON.parse(localStorage.getItem(SETTINGS_KEY));
+    if (!saved || typeof saved !== 'object') return null;
     // 以前の版はGASから降りてきたKeepaキーを syncedKeepaKey として端末に保存していた。
     // 今はキーを端末に置かない方針なので、残っていたら消して保存し直す
     if ('syncedKeepaKey' in saved) {
       delete saved.syncedKeepaKey;
-      localStorage.setItem(SETTINGS_KEY, JSON.stringify(saved));
+      write(SETTINGS_KEY, saved);
     }
-    return { ...DEFAULT_SETTINGS, ...saved };
+    return saved;
   } catch (e) {
-    return { ...DEFAULT_SETTINGS };
+    return null;
   }
 }
 
-export function saveSettings(settings) {
-  try {
-    localStorage.setItem(SETTINGS_KEY, JSON.stringify(settings));
-    return true;
-  } catch (e) {
-    return false;
-  }
+function complete(settings) {
+  const all = { ...DEFAULT_SETTINGS, ...settings };
+  if (!RANGE_DAYS.includes(all.rangeDays)) all.rangeDays = DEFAULT_SETTINGS.rangeDays;
+  return all;
+}
+
+export function loadSettings() {
+  return complete(readSettings());
+}
+
+let writable = true;
+
+/**
+ * 設定を一部だけ変えて保存する。戻り値は { settings: 変えた後の全部, saved: 保存できたか }。
+ * 別のタブで変えた設定を、このタブが持っている古い値で上書きしないよう、
+ * 保存の直前に読み直して、変えた項目だけを差し替える。
+ * 保存できない端末では、このタブが持っている値（current）を元にする
+ */
+export function patchSettings(current, patch) {
+  const settings = complete({ ...((writable && readSettings()) || current), ...patch });
+  writable = write(SETTINGS_KEY, settings);
+  return { settings, saved: writable };
 }
 
 export function loadHistory() {
@@ -62,22 +88,23 @@ export function loadHistory() {
   }
 }
 
+/**
+ * 履歴に1件足す。保存できたかを返す。
+ * 同じASINを何度もスキャンしたら、古い行を消して1件にまとめる。
+ * ただし仕入値を入れずに見直しただけのときは、前に入れた仕入値の行を消さない
+ */
 export function addHistory(entry) {
-  const list = loadHistory();
-  // 同じASINを何度もスキャンしたら、古い行を消して1件にまとめる
-  const filtered = list.filter((x) => x.asin !== entry.asin);
-  filtered.unshift(entry);
-  const capped = filtered.slice(0, HISTORY_LIMIT);
-  try {
-    localStorage.setItem(HISTORY_KEY, JSON.stringify(capped));
-  } catch (e) { /* 容量超過時は保存を諦める（画面は動かす） */ }
-  return capped;
+  const others = loadHistory().filter((x) => x.asin !== entry.asin || (x.cost && !entry.cost));
+  return write(HISTORY_KEY, [entry, ...others].slice(0, HISTORY_LIMIT));
 }
 
 export function clearHistory() {
-  try { localStorage.removeItem(HISTORY_KEY); } catch (e) { /* noop */ }
-  return [];
+  try { localStorage.removeItem(HISTORY_KEY); } catch (e) { /* 保存を止めているブラウザ */ }
 }
+
+// 「-196℃」「=…」のような商品名は、表計算ソフトが数式と思ってエラーになる
+// （よそから来た商品名に数式が仕込まれていても動かないように、文字だと示す ' を付ける）
+const asText = (v) => (/^[=+\-@\t\r]/.test(v) ? "'" + v : v);
 
 /** 履歴をCSVにする。Excel(cp932)でも文字化けしないようBOMを付ける */
 export function historyToCsv(list) {
@@ -85,7 +112,7 @@ export function historyToCsv(list) {
     '想定売価', '仕入値', '粗利', '利益率%', '30日販売数', '新品出品者数'];
   const rows = list.map((x) => [
     x.ts ? new Date(x.ts).toLocaleString('ja-JP') : '',
-    x.jan || '', x.asin || '', x.title || '',
+    x.jan || '', x.asin || '', asText(x.title || ''),
     x.judgeLabel || '', x.restriction || '',
     // 仕入値なしの粗利は手残りそのもの。古い履歴に残っていても粗利として書き出さない
     round(x.price), round(x.cost), x.cost ? round(x.profit) : '',

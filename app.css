@@ -189,7 +189,13 @@ main {
 /* 確定情報の断り書き（Amazonカタログで一致したとき）。警告ではないので緑側 */
 .notice-ok { background: var(--good-wash); border: 1px solid var(--good); }
 .notice-error { background: var(--critical-wash); border: 1px solid var(--critical); }
+.notice-error p { margin: 0; }
+.notice-error .btn { margin-top: 10px; }
 .kaitori-best { margin: 0 0 8px; font-size: 18px; font-weight: 750; color: var(--good); }
+/* 買取価格が分からないとき。大きな緑の字のままだと、良い知らせに見える */
+.kaitori-best.is-unknown { font-size: 14px; font-weight: 400; color: var(--text-secondary); }
+.kaitori-last { margin: 0 0 8px; font-size: 16px; font-weight: 700; }
+.kaitori-search { color: var(--accent); text-decoration: none; }
 .kaitori-jan { font-size: 11px; color: var(--text-muted); }
 .kaitori-card .chart-figure { margin-top: 12px; }
 

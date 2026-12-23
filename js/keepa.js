@@ -6,20 +6,18 @@
 //  （ユーロ圏だけがセント単位で100分の1になる。ここを間違えると100倍ズレる）
 // =====================================================================
 
-export const KEEPA_DOMAIN_JP = 5;
+import { monthKey } from './format.js';
+
+const KEEPA_DOMAIN_JP = 5;
+const DAY_MS = 86400000;
 
 // csv[] のインデックス。使うものだけ名前を付けておく
 export const CSV = {
   AMAZON: 0,        // Amazon本体の価格
   NEW: 1,           // 新品最安（送料別）
-  USED: 2,
   SALES: 3,         // 売れ筋ランキング
-  NEW_FBM_SHIPPING: 7,
   NEW_FBA: 10,      // 新品FBA最安
   COUNT_NEW: 11,    // 新品出品者数
-  COUNT_USED: 12,
-  RATING: 16,       // 評価（実値の10倍）
-  COUNT_REVIEWS: 17,
   BUY_BOX: 18,      // カート価格（送料込み）
   COUNT_NEW_FBA: 34,  // 新品のFBA出品者数
 };
@@ -29,7 +27,7 @@ export const CSV = {
 const TRIPLE_INDEXES = new Set([7, 18, 19, 20, 21, 22]);
 
 // Keepaの時刻は「2011-01-01 00:00 UTC からの分数」。unix msに直す
-export function keepaMinutesToMs(minutes) {
+function keepaMinutesToMs(minutes) {
   return (minutes + 21564000) * 60000;
 }
 
@@ -55,7 +53,6 @@ export function decodeSeries(csv, index) {
       const ship = raw[i + 2];
       if (ship > 0) v += ship;
     }
-    if (index === CSV.RATING) v = v / 10;   // 評価だけ10倍で入っている
     out.push({ t, v });
   }
   return out;
@@ -74,7 +71,7 @@ export function sliceSince(series, sinceMs) {
 // 直近 days 日の平均。Keepaの履歴は「次に変わるまでその値」の階段なので、
 // 値が続いた時間の長さで重みを付ける（Keepa自身の平均と同じ考え方）。在庫切れ(null)の間は数えない
 export function windowAverage(series, days, now = Date.now()) {
-  const start = now - days * 86400000;
+  const start = now - days * DAY_MS;
   let sum = 0, weight = 0;
   for (let i = 0; i < series.length; i++) {
     const p = series[i];
@@ -90,7 +87,7 @@ export function windowAverage(series, days, now = Date.now()) {
 // 直近 days 日のうち、値があった（＝在庫があった）時間の割合 0〜100。履歴が無ければ null
 export function presenceRate(series, days, now = Date.now()) {
   if (!series.length) return null;
-  const start = Math.max(now - days * 86400000, series[0].t);
+  const start = Math.max(now - days * DAY_MS, series[0].t);
   if (now <= start) return null;
   let present = 0;
   for (let i = 0; i < series.length; i++) {
@@ -99,6 +96,33 @@ export function presenceRate(series, days, now = Date.now()) {
     if (to > from && series[i].v !== null) present += to - from;
   }
   return (present / (now - start)) * 100;
+}
+
+/**
+ * 月ごとの最安と平均（「数値で見る」の表）。Map('2026/12' → {min, avg})。
+ * Keepaの履歴は、値が変わったときにしか点が無い。点の平均を取ると値動きの激しい日に偏り、
+ * 一度も変わらなかった月は行ごと消えてしまうので、値が続いた時間で重みを付ける
+ */
+export function monthlySummary(series, from, to = Date.now()) {
+  const months = new Map();
+  for (let i = 0; i < series.length; i++) {
+    const { t, v } = series[i];
+    if (v === null) continue;
+    const end = Math.min(i + 1 < series.length ? series[i + 1].t : to, to);
+    let start = Math.max(t, from);
+    while (start < end) {
+      const d = new Date(start);
+      const stop = Math.min(end, new Date(d.getFullYear(), d.getMonth() + 1, 1).getTime());
+      const key = monthKey(start);
+      const m = months.get(key) || { min: Infinity, sum: 0, time: 0 };
+      m.min = Math.min(m.min, v);
+      m.sum += v * (stop - start);
+      m.time += stop - start;
+      months.set(key, m);
+      start = stop;
+    }
+  }
+  return new Map([...months].map(([key, m]) => [key, { min: m.min, avg: m.sum / m.time }]));
 }
 
 /**
@@ -132,14 +156,6 @@ export function averageSummary(p, now = Date.now()) {
   };
 }
 
-// 系列の最後の有効値（在庫切れ中なら null）
-export function lastValue(series) {
-  for (let i = series.length - 1; i >= 0; i--) {
-    if (series[i].v !== null) return series[i].v;
-  }
-  return null;
-}
-
 // statsの current[] などは「-1 = データ無し」。nullに正規化する
 function stat(arr, index) {
   if (!Array.isArray(arr)) return null;
@@ -148,7 +164,8 @@ function stat(arr, index) {
 }
 
 /**
- * Keepaのproductオブジェクトを、アプリが使いやすい形に整える
+ * Keepaのproductオブジェクトを、アプリが使いやすい形に整える。
+ * 元のオブジェクトは持たない（使わない系列も含めて1商品で数百KBあり、読むほどメモリが増える）
  */
 export function normalizeProduct(p) {
   const csv = p.csv || [];
@@ -183,20 +200,15 @@ export function normalizeProduct(p) {
     brand: p.brand || p.manufacturer || '',
     image: images[0] ? 'https://images-na.ssl-images-amazon.com/images/I/' + images[0] : '',
     category: categoryTree.length ? categoryTree[categoryTree.length - 1] : '',
-    categoryTree,
-    isAdult: !!p.isAdultProduct,
-    hazmat: p.hazardousMaterialType || 0,
+    variations: Array.isArray(p.variations) ? p.variations : [],
     referralPercent: referral,
     fbaFee,
-    packageWeightG: p.packageWeight > 0 ? p.packageWeight : null,
     current: {
       amazon: stat(s.current, CSV.AMAZON),
       newPrice: stat(s.current, CSV.NEW),
       buyBox: s.buyBoxPrice > 0 ? s.buyBoxPrice : stat(s.current, CSV.BUY_BOX),
       rank: stat(s.current, CSV.SALES),
       countNew: stat(s.current, CSV.COUNT_NEW),
-      rating: stat(s.current, CSV.RATING) === null ? null : stat(s.current, CSV.RATING) / 10,
-      reviews: stat(s.current, CSV.COUNT_REVIEWS),
     },
     avg30: {
       buyBox: stat(s.avg30, CSV.BUY_BOX),
@@ -213,12 +225,10 @@ export function normalizeProduct(p) {
     // ランキングの下落回数＝おおよその販売回数。Keepaが公式に出している指標
     drops30: numOrNull(s.salesRankDrops30),
     drops90: numOrNull(s.salesRankDrops90),
-    drops180: numOrNull(s.salesRankDrops180),
     // Amazon本体が在庫切れだった期間の割合（高いほど本体が居ない＝狙い目）
     oosAmazon30: s.outOfStockPercentage30 ? numOrNull(s.outOfStockPercentage30[CSV.AMAZON]) : null,
     oosAmazon90: s.outOfStockPercentage90 ? numOrNull(s.outOfStockPercentage90[CSV.AMAZON]) : null,
     series,
-    raw: p,
   };
 }
 
@@ -233,15 +243,37 @@ function firstNumber(list) {
   return null;
 }
 
+// 応答を待つ長さ（秒）。電波の悪い店内では、応答が来ないまま止まることがある。
+// 商品名を調べる janname は、GASの中でAIのウェブ検索まで行くと1分以上かかる
+const WAIT_SEC = { keepa: 60, janname: 150, kaitori: 45, restriction: 45, config: 30 };
+
 /**
- * GASウェブアプリの ?action=… を呼ぶ。HTTPの失敗と {ok:false} は Error にする。
- * GASのURLは「持っている人だけが使える鍵」なので、エラー文にURLを入れない
+ * JSONを取ってくる。待ちきれなければ打ち切り、画面にそのまま出せる日本語の理由を投げる。
+ * GASのURLは「持っている人だけが使える鍵」なので、理由にURLを入れない
  */
+async function fetchJson(url, seconds, label) {
+  const abort = new AbortController();
+  const timer = setTimeout(() => abort.abort(), seconds * 1000);
+  try {
+    const res = await fetch(url, { mode: 'cors', signal: abort.signal });
+    if (!res.ok) throw new Error(`${label} HTTP ${res.status}`);
+    return await res.json();
+  } catch (e) {
+    if (abort.signal.aborted) throw new Error(`${label}から${seconds}秒待っても応答がありませんでした。電波の状態を確認してください`);
+    if (e instanceof SyntaxError) throw new Error(`${label}の応答を読めませんでした`);
+    if (e instanceof TypeError) {   // 圏外のほか、GASのURLが間違っているときもここに来る
+      throw new Error(`${label}につながりませんでした。電波の状態${label === 'GAS' ? 'と、設定のGASのURL' : ''}を確認してください`);
+    }
+    throw e;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+// GASウェブアプリの ?action=… を呼ぶ。{ok:false} は Error にする
 async function callGas(gasUrl, params, failMessage) {
   const url = gasUrl + (gasUrl.includes('?') ? '&' : '?') + new URLSearchParams(params);
-  const res = await fetch(url, { mode: 'cors' });
-  if (!res.ok) throw new Error('GAS HTTP ' + res.status);
-  const body = await res.json();
+  const body = await fetchJson(url, WAIT_SEC[params.action], 'GAS');
   if (!body.ok) throw new Error(body.error || failMessage);
   return body;
 }
@@ -255,9 +287,9 @@ async function callGas(gasUrl, params, failMessage) {
  * （Keepa APIキーをGAS側に置いておけば、スマホにキーを持たせずに済む）
  */
 export async function fetchProducts(query, opts) {
-  // buybox は1件2トークン、rating は古いと1トークン余計にかかる。
-  // バリエーションをまとめて引くときは外して、1件1トークンに抑える
-  const { apiKey, gasUrl, preferProxy, offers, buybox = true, rating = true } = opts || {};
+  // buybox は1件2トークン余計にかかる。バリエーションをまとめて引くときは外して、1件1トークンに抑える。
+  // rating（評価）は画面に出していないので頼まない（古いと1件1トークン余計にかかる）
+  const { apiKey, gasUrl, preferProxy, offers, buybox = true } = opts || {};
   const params = {
     domain: String(KEEPA_DOMAIN_JP),
     stats: '180',
@@ -268,7 +300,6 @@ export async function fetchProducts(query, opts) {
     params.term = query.term;
   } else {
     if (buybox) params.buybox = '1';
-    if (rating) params.rating = '1';
     if (offers) params.offers = '20';
     if (query.code) params.code = query.code;
     if (query.asin) params.asin = query.asin;
@@ -280,9 +311,7 @@ export async function fetchProducts(query, opts) {
   const tryDirect = async () => {
     if (!apiKey) throw new Error('Keepa APIキーが未設定です');
     const url = `https://api.keepa.com/${endpoint}?` + new URLSearchParams({ key: apiKey, ...params });
-    const res = await fetch(url, { mode: 'cors' });
-    if (!res.ok) throw new Error('Keepa HTTP ' + res.status);
-    return res.json();
+    return fetchJson(url, WAIT_SEC.keepa, 'Keepa');
   };
 
   const tryProxy = async () => {
@@ -343,15 +372,17 @@ export async function fetchJanName(code, gasUrl) {
 }
 
 /**
- * JANからカイトリスキャナーの現在最高値と、GASの「買取履歴」に
- * 保存された日次推移を取得する。結果画面全体を止めないよう、通信失敗は null。
+ * JANからカイトリスキャナーの現在最高値と、GASの「買取履歴」に保存された日次推移を取得する。
+ *   { best: {price, shop} | null, bestReason, points: [{t, v, shop}] }
+ * bestReason は best が null の理由（'' なら買取の登録が無い。GAS 12.4 以前は undefined）。
+ * 結果画面全体を止めないよう、通信の失敗は投げずに { error } で返す
  */
 export async function fetchKaitoriHistory(jan, gasUrl) {
-  if (!gasUrl || !jan) return null;
+  if (!gasUrl) return { error: 'GASのURLが未設定です' };
   try {
     return await callGas(gasUrl, { action: 'kaitori', jan }, '買取価格を取得できませんでした');
   } catch (e) {
-    return null;
+    return { error: e.message };
   }
 }
 

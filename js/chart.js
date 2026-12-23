@@ -9,6 +9,7 @@
 // =====================================================================
 
 const DPR = () => Math.min(window.devicePixelRatio || 1, 2);
+const DAY_MS = 86400000;
 
 function cssVar(style, name, fallback) {
   const v = style.getPropertyValue(name).trim();
@@ -24,7 +25,6 @@ function resolveColor(style, color) {
 export class TimeChart {
   /**
    * canvas : 描画先
-   * opts.series : [{key, label, color, points:[{t,v}], dashed}]
    * opts.format : (v) => 表示文字列
    * opts.invertY: 小さいほど良い指標（ランキング）で上下を反転する
    */
@@ -37,14 +37,22 @@ export class TimeChart {
     this.height = Math.max(this.opts.minHeight, Number(canvas.getAttribute('height')) || 0);
     canvas.style.height = this.height + 'px';
     this.series = [];
+    this.domain = null;
     this.hover = null;
     this.tooltip = null;
     this.frame = 0;   // 次の描画を予約している requestAnimationFrame の番号
     this._bind();
   }
 
-  setSeries(series) {
+  /**
+   * series : [{key, label, color, points:[{t,v}], dashed, hold}]
+   *   hold: false … 毎日の記録のように、最後の点より後の値が分からないもの。線を右端まで伸ばさない
+   * domain : {from, to} 横軸の範囲。Keepaの履歴は値が変わったときにしか点が無いので、
+   *   点の範囲に合わせると右端が「最後に変わった日」になり、並べたグラフの横軸もずれる
+   */
+  setSeries(series, domain = null) {
     this.series = (series || []).filter((s) => s.points && s.points.some((p) => p.v !== null));
+    this.domain = domain;
     this.draw();
   }
 
@@ -116,6 +124,7 @@ export class TimeChart {
       }
     }
     if (!Number.isFinite(vMin)) return null;
+    if (this.domain) { tMin = this.domain.from; tMax = this.domain.to; }
     if (vMin === vMax) { vMin -= 1; vMax += 1; }
     // 上下に少し余白。線が枠に張り付くと読みにくい
     const pad = (vMax - vMin) * 0.12;
@@ -194,10 +203,12 @@ export class TimeChart {
     ctx.stroke();
     ctx.fillStyle = ink;
     ctx.textBaseline = 'top';
+    // 1年近い範囲（全期間）は、年を付けないと何年前からか分からない
+    const withYear = b.tMax - b.tMin > 300 * DAY_MS;
     ctx.textAlign = 'left';
-    ctx.fillText(fmtDate(b.tMin), padL, padT + plotH + 5);
+    ctx.fillText(fmtDate(b.tMin, withYear), padL, padT + plotH + 5);
     ctx.textAlign = 'right';
-    ctx.fillText(fmtDate(b.tMax), padL + plotW, padT + plotH + 5);
+    ctx.fillText(fmtDate(b.tMax, withYear), padL + plotW, padT + plotH + 5);
 
     // --- 線本体 ---
     this.series.forEach((s, i) => {
@@ -209,7 +220,7 @@ export class TimeChart {
       ctx.lineCap = 'butt';
       ctx.setLineDash(s.dashed ? [6, 3] : []);   // 短いと点線に見えて色が分かりにくい
       ctx.beginPath();
-      tracePoints(ctx, s.points, xOf, yOf, 1 / dpr, padL + plotW);
+      tracePoints(ctx, s.points, xOf, yOf, 1 / dpr, s.hold === false ? undefined : padL + plotW);
       ctx.stroke();
       ctx.setLineDash([]);
     });
@@ -219,7 +230,8 @@ export class TimeChart {
       const last = lastPoint(s.points);
       if (!last) return;
       // 今も続いている値は右端まで線を伸ばしているので、点も右端に置く（在庫切れで終わった線は最後の点）
-      const x = s.points.at(-1) === last ? padL + plotW : Math.min(xOf(last.t), padL + plotW);
+      const lasting = s.hold !== false && s.points.at(-1) === last;
+      const x = lasting ? padL + plotW : Math.min(xOf(last.t), padL + plotW);
       const y = yOf(last.v);
       ctx.fillStyle = surface;
       ctx.beginPath();
@@ -246,7 +258,8 @@ export class TimeChart {
 
       const rows = [];
       this.series.forEach((s, i) => {
-        const p = valueAt(s.points, t);
+        const ended = s.hold === false && t > s.points.at(-1).t + DAY_MS;
+        const p = ended ? null : valueAt(s.points, t);
         rows.push(`<span class="tt-key"><i style="background:${s.color}"></i>${s.label}</span>`
           + `<span class="tt-val">${p === null ? '—' : this.opts.format(p)}</span>`);
         if (p !== null) {

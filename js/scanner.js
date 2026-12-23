@@ -167,7 +167,7 @@ export function normalizeCode(code) {
   return c;
 }
 
-export function isCameraAvailable() {
+function isCameraAvailable() {
   return !!(window.isSecureContext && navigator.mediaDevices && navigator.mediaDevices.getUserMedia);
 }
 

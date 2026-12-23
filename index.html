@@ -78,6 +78,8 @@
     </form>
 
     <div id="setup-warning" class="notice notice-warn" hidden></div>
+    <!-- カメラが開けない・履歴を保存できない、など今の操作へのお知らせ -->
+    <div id="scan-notice" class="notice notice-warn" role="status" hidden></div>
 
     <section class="history" id="history-block" hidden>
       <div class="section-head">
@@ -88,6 +90,7 @@
         </div>
       </div>
       <ul class="history-list" id="history-list"></ul>
+      <p class="hint" id="history-count"></p>
     </section>
   </section>
 
@@ -100,7 +103,10 @@
       <span id="loading-text">Keepaに問い合わせ中…</span>
     </div>
 
-    <div id="error-box" class="notice notice-error" hidden></div>
+    <div id="error-box" class="notice notice-error" role="alert" hidden>
+      <p id="error-text"></p>
+      <button type="button" class="btn btn-ghost" id="btn-retry" hidden>もう一度調べる</button>
+    </div>
 
     <!-- JANがKeepaに無くて、商品名から探し直したときの断り書き -->
     <div id="fallback-note" class="notice notice-warn" hidden></div>
@@ -146,6 +152,7 @@
             <span>ROI <strong id="bd-roi">—</strong></span>
           </p>
           <p class="cost-limit" id="cost-limit"></p>
+          <button type="button" class="pill" id="btn-fill-missing" hidden></button>
         </div>
       </div>
 
@@ -186,6 +193,8 @@
             <span class="mono kaitori-jan" id="kaitori-jan"></span>
           </div>
           <p class="kaitori-best" id="kaitori-note">買取価格を確認中…</p>
+          <p class="kaitori-last" id="kaitori-last" hidden></p>
+          <a class="pill kaitori-search" id="kaitori-search" target="_blank" rel="noopener noreferrer" hidden>カイトリスキャナーで調べる（JANをコピー）</a>
           <figure class="chart-figure" id="kaitori-chart-box" hidden>
             <div class="legend" id="legend-kaitori"></div>
             <div class="chart-wrap">
