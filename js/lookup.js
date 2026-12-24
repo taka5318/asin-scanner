@@ -13,13 +13,18 @@ import { showStock } from './stock.js';
 import { dropPending, forgetPrefetched, keepaOpts, prefetch, rememberProducts, state } from './state.js';
 import { setLoading, showError, showInputError, showView } from './view.js';
 
-export function bindLookup() {
+let takeCode = () => false;
+
+// takeCode(value): 読んだコードを先に引き受ける画面（棚卸し）があれば true を返す。app.js が渡す
+export function bindLookup(actions) {
+  takeCode = actions.takeCode;
   $('btn-retry').addEventListener('click', () => { if (state.query) lookup(state.query); });
 }
 
 // 入力された文字がASIN・JAN・在庫QRの管理番号のどれかを見分けて調べに行く。
 // value は半角の大文字・数字にそろえたもの（reader.js の normalizeScannerText）
 export function submitCode(value) {
+  if (takeCode(value)) return undefined;
   if (isAsin(value)) return lookup({ asin: value });
   const stockNo = toStockNo(value);
   if (stockNo) return showStock(stockNo);

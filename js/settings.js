@@ -10,7 +10,7 @@ import * as store from './store.js';
 import { showView } from './view.js';
 
 function openSettings() {
-  state.returnTo = ['result', 'stock'].find((name) => !$('view-' + name).hidden) || 'scan';
+  state.returnTo = ['result', 'stock', 'count'].find((name) => !$('view-' + name).hidden) || 'scan';
   fillSettingsForm();
   showView('settings');
 }
@@ -109,6 +109,7 @@ export function fillSettingsForm() {
   const s = state.settings;
   $('set-keepa').value = s.keepaApiKey || '';
   $('set-gas').value = s.gasUrl || '';
+  $('set-inventory').value = s.inventoryUrl || '';
   updateKeepaKeyStatus();
   $('set-proxy').checked = !!s.preferProxy;
   $('set-offers').checked = !!s.fetchOffers;
@@ -161,6 +162,7 @@ export function bindSettingsView() {
     const saved = updateSettings({
       keepaApiKey: $('set-keepa').value.trim(),
       gasUrl: $('set-gas').value.trim(),
+      inventoryUrl: $('set-inventory').value.trim(),
       preferProxy: $('set-proxy').checked,
       fetchOffers: $('set-offers').checked,
       includeReferralTax: $('set-tax').checked,

@@ -194,12 +194,35 @@ function isCameraAvailable() {
   return !!(window.isSecureContext && navigator.mediaDevices && navigator.mediaDevices.getUserMedia);
 }
 
+/**
+ * 続けて数えるとき、写したままの同じバーコードを何度も数えないための見張り。
+ * ms の間カメラから外れたら「次の1個」とみなす。2つの商品が交互に読めることがあるので、コードごとに覚える
+ */
+export class RepeatGuard {
+  constructor(ms) {
+    this.ms = ms;
+    this.seen = new Map();
+  }
+
+  // 前に数えたものが、まだ写っているか
+  holds(code, now) {
+    const at = this.seen.get(code);
+    if (at === undefined || now - at > this.ms) { this.seen.delete(code); return false; }
+    this.seen.set(code, now);
+    return true;
+  }
+
+  add(code, now) { this.seen.set(code, now); }
+}
+
 export class BarcodeScanner {
   /**
    * video   : 映像を出す <video>
    * onResult: (code) => void  ※検算済みのJANか、在庫QRの管理番号だけ来る
+   * repeatMs: 止めずに続けて数えるとき。同じコードがこの間外れるまで、次の1回を渡さない
+   * isPaused: true の間に写ったものは渡さず、その後も外れるまで渡さない
    */
-  constructor({ video, onResult, onStatus }) {
+  constructor({ video, onResult, onStatus, repeatMs = 0, isPaused = () => false }) {
     this.video = video;
     this.onResult = onResult;
     this.onStatus = onStatus || (() => {});
@@ -207,6 +230,8 @@ export class BarcodeScanner {
     this.running = false;
     this.canvas = document.createElement('canvas');
     this.ctx = this.canvas.getContext('2d', { willReadFrequently: true });
+    this.guard = repeatMs ? new RepeatGuard(repeatMs) : null;
+    this.isPaused = isPaused;
     this.lastCode = null;
     this.lastSeenAt = 0;
     this.track = null;
@@ -327,8 +352,11 @@ export class BarcodeScanner {
 
     // 同じ値を2回続けて読めたときだけ確定する（1回だけの読みは信用しない）
     const now = Date.now();
+    if (this.guard && this.guard.holds(code, now)) return;
+    if (this.isPaused()) { if (this.guard) this.guard.add(code, now); return; }
     if (this.lastCode === code && now - this.lastSeenAt < 2500) {
       this.lastCode = null;
+      if (this.guard) this.guard.add(code, now);
       feedback();
       this.onResult(code);
       return;

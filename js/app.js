@@ -4,6 +4,7 @@
 //  画面ごとのファイルをつなぐだけ。中身は各ファイルにある（一覧は README の「ファイル」）。
 // =====================================================================
 import { applyDensity, bindCandidateDensity } from './candidates.js';
+import { bindCountView, takeCode } from './count.js';
 import { $ } from './dom.js';
 import { bindHistory, renderHistory } from './history.js';
 import { bindLookup, lookup } from './lookup.js';
@@ -17,7 +18,7 @@ import { applyTheme, bindTheme } from './theme.js';
 import { backToScan, isReloadWaiting, reloadIfIdle, reloadWhenIdle, showScanNotice } from './view.js';
 
 // 直したらここを上げる。ヘッダーに出るので「更新したつもりで古いまま」に気づける
-export const APP_VERSION = '1.13.0';
+export const APP_VERSION = '1.14.0';
 
 function init() {
   $('app-version').textContent = 'v' + APP_VERSION;
@@ -35,9 +36,10 @@ function init() {
   bindTheme();
   buildCharts();
   bindScanView();
-  bindLookup();
+  bindLookup({ takeCode });
   bindResultView({ onSaved: continueScanning });
   bindStockView({ onNext: scanNext, openProduct: lookup });
+  bindCountView();
   bindCandidateDensity();
   bindSettingsView();
   bindHistory();

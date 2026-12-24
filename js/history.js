@@ -1,7 +1,7 @@
 // =====================================================================
 //  スキャン履歴の一覧とCSV
 // =====================================================================
-import { $, h } from './dom.js';
+import { $, downloadCsv, h } from './dom.js';
 import { isoDate, yen } from './format.js';
 import { lookup } from './lookup.js';
 import * as store from './store.js';
@@ -38,11 +38,5 @@ export function renderHistory() {
 function exportCsv() {
   const list = store.loadHistory();
   if (list.length === 0) return;
-  const blob = new Blob([store.historyToCsv(list)], { type: 'text/csv;charset=utf-8' });
-  const url = URL.createObjectURL(blob);
-  const a = h('a', { href: url, download: `asinスキャナ_${isoDate(Date.now())}.csv` });
-  document.body.appendChild(a);
-  a.click();
-  a.remove();
-  setTimeout(() => URL.revokeObjectURL(url), 1000);
+  downloadCsv(store.historyToCsv(list), `asinスキャナ_${isoDate(Date.now())}.csv`);
 }

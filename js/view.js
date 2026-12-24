@@ -7,7 +7,7 @@
 import { $ } from './dom.js';
 import { dropPending } from './state.js';
 
-const VIEWS = ['scan', 'result', 'stock', 'settings'];
+const VIEWS = ['scan', 'result', 'stock', 'count', 'settings'];
 
 const listeners = [];
 // 画面が切り替わるときにしてほしい後片付けを登録する。listener(次の画面の名前)

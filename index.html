@@ -27,6 +27,7 @@
 <link rel="modulepreload" href="js/app.js">
 <link rel="modulepreload" href="js/candidates.js">
 <link rel="modulepreload" href="js/chart.js">
+<link rel="modulepreload" href="js/count.js">
 <link rel="modulepreload" href="js/dom.js">
 <link rel="modulepreload" href="js/format.js">
 <link rel="modulepreload" href="js/history.js">
@@ -45,6 +46,7 @@
 <link rel="modulepreload" href="js/state.js">
 <link rel="modulepreload" href="js/stock.js">
 <link rel="modulepreload" href="js/store.js">
+<link rel="modulepreload" href="js/tally.js">
 <link rel="modulepreload" href="js/theme.js">
 <link rel="modulepreload" href="js/view.js">
 </head>
@@ -90,6 +92,7 @@
         写真を撮って読む
         <input type="file" id="input-photo" accept="image/*" capture="environment" hidden>
       </label>
+      <button type="button" class="btn btn-ghost btn-big" id="btn-count">棚卸し（数を数える）</button>
     </div>
 
     <form class="manual" id="form-manual">
@@ -369,6 +372,45 @@
     <button type="button" class="btn btn-primary btn-big" id="btn-stock-next">次をスキャン</button>
   </section>
 
+  <!-- ============ 棚卸し ============ -->
+  <section id="view-count" class="view" hidden>
+    <button type="button" class="back-link" id="btn-count-back">← スキャンに戻る</button>
+    <div class="section-head">
+      <h1 class="count-title">棚卸し</h1>
+      <strong id="count-total" role="status"></strong>
+    </div>
+    <div class="scanner-frame count-frame" id="count-frame" hidden>
+      <video id="count-video" playsinline muted></video>
+      <div class="scan-guide" aria-hidden="true"><span class="scan-line"></span></div>
+      <p class="scan-status" id="count-status" role="status"></p>
+    </div>
+    <p class="notice notice-warn" id="count-notice" role="alert" hidden></p>
+    <div class="count-actions">
+      <button type="button" class="btn btn-primary" id="btn-count-cam">カメラで数える</button>
+      <button type="button" class="btn btn-ghost" id="btn-count-undo">1つ戻す</button>
+    </div>
+    <p class="hint">「ピッ」で1個。同じ商品は、いったんカメラから外して次の1個を写します。たくさんあるときは1回読んで、数を打ち込んでください。</p>
+    <ul class="history-list" id="count-list"></ul>
+    <form class="manual" id="form-count">
+      <label for="count-code">読めないときは、JAN / ASIN / 在庫QRの番号 を入力</label>
+      <div class="manual-row">
+        <input type="text" id="count-code" inputmode="latin" lang="en" autocapitalize="none" autocorrect="off" spellcheck="false" autocomplete="off" enterkeyhint="done">
+        <button type="submit" class="btn btn-ghost">数える</button>
+      </div>
+    </form>
+    <div class="card" id="count-setup" hidden>
+      <h2>在庫との差を出すには</h2>
+      <p class="hint">棚卸しアプリの「スプシ連携」のURLを、設定の「棚卸しのスプシURL」に入れてください。数えてCSVに出すだけなら不要です。</p>
+      <button type="button" class="pill" id="btn-count-setup">設定を開く</button>
+    </div>
+    <button type="button" class="btn btn-primary btn-big" id="btn-count-diff">在庫との差を見る</button>
+    <div class="card" id="count-result" hidden></div>
+    <div class="section-tools">
+      <button type="button" class="pill" id="btn-count-csv">CSV</button>
+      <button type="button" class="pill" id="btn-count-clear">最初から数え直す</button>
+    </div>
+  </section>
+
   <!-- ============ 設定画面 ============ -->
   <section id="view-settings" class="view" hidden>
     <button type="button" class="back-link" id="btn-settings-back">← 戻る</button>
@@ -380,6 +422,12 @@
         <small>仕入れSKUキャプチャで使っている <code>…/exec</code> と同じURL。
           出品規制（SP-API）の判定と、Keepaの問い合わせ（キーはGASの中だけで使う）に使います。
           <b>このURLは人に見せたり公開の場に貼ったりしないでください。</b></small>
+      </label>
+
+      <label class="field-block">
+        <span>棚卸しのスプシURL（在庫との差を出すときだけ）</span>
+        <input type="url" id="set-inventory" autocomplete="off" placeholder="https://script.google.com/macros/s/…/exec">
+        <small>棚卸し・在庫管理アプリの「スプシ連携」に入れたURL。上のGASとは別のものです。</small>
       </label>
 
       <div class="profile-transfer">

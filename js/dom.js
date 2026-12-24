@@ -23,6 +23,16 @@ export function h(tag, props, ...children) {
   return node;
 }
 
+// CSVを端末に保存する
+export function downloadCsv(text, filename) {
+  const url = URL.createObjectURL(new Blob([text], { type: 'text/csv;charset=utf-8' }));
+  const a = h('a', { href: url, download: filename });
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
 // 新しいタブで開く外部リンク（Keepa・Amazonなど）
 export const externalLink = (href, text, className) =>
   h('a', { href, class: className, target: '_blank', rel: 'noopener noreferrer' }, text);

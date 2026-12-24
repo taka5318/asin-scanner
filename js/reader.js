@@ -33,9 +33,9 @@ function readerChar(ev) {
   return '';
 }
 
-// 金額の欄（仕入値・売価・手数料）。ここにカーソルがあるままリーダーで次の商品を読むと、
+// 金額の欄（仕入値・売価・手数料）と、棚卸しの数の欄。ここにカーソルがあるままリーダーで次の商品を読むと、
 // バーコードの数字が金額の後ろに足されてしまう
-const MONEY_FIELDS = '#cand-cost, #in-cost, #in-price, #in-referral, #in-fba, #in-other';
+const MONEY_FIELDS = '.count-qty, #cand-cost, #in-cost, #in-price, #in-referral, #in-fba, #in-other';
 
 const READER_GAP_MS = 60;    // リーダーは1文字5〜50ミリ秒で送る。人はこの速さで3文字続けて打てない
 const READER_STALL_MS = 500; // 途中で空くことのある間（店内のBluetoothは、ときどき一瞬途切れる）
@@ -54,6 +54,7 @@ function watchMoneyField(ev, field) {
     burst = null;
     if (text.length < 8) return false;
     field.value = before;
+    if (field.matches('.count-qty')) field.blur();
     field.dispatchEvent(new Event('input'));   // 金額が変わったので、利益も計算し直す
     if (isScannableCode(text)) submitCode(text);
     return true;

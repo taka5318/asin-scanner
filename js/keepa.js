@@ -245,7 +245,7 @@ function firstNumber(list) {
 
 // 応答を待つ長さ（秒）。電波の悪い店内では、応答が来ないまま止まることがある。
 // 商品名を調べる janname は、GASの中でAIのウェブ検索まで行くと1分以上かかる
-const WAIT_SEC = { keepa: 60, janname: 150, kaitori: 45, restriction: 45, config: 30, stock: 45 };
+const WAIT_SEC = { keepa: 60, janname: 150, kaitori: 45, restriction: 45, config: 30, stock: 45, list: 60 };
 
 /**
  * JSONを取ってくる。待ちきれなければ打ち切り、画面にそのまま出せる日本語の理由を投げる。
@@ -262,7 +262,7 @@ async function fetchJson(url, seconds, label, init) {
     if (abort.signal.aborted) throw new Error(`${label}から${seconds}秒待っても応答がありませんでした。電波の状態を確認してください`);
     if (e instanceof SyntaxError) throw new Error(`${label}の応答を読めませんでした`);
     if (e instanceof TypeError) {   // 圏外のほか、GASのURLが間違っているときもここに来る
-      throw new Error(`${label}につながりませんでした。電波の状態${label === 'GAS' ? 'と、設定のGASのURL' : ''}を確認してください`);
+      throw new Error(`${label}につながりませんでした。電波の状態${label.includes('GAS') ? 'と、設定のGASのURL' : ''}を確認してください`);
     }
     throw e;
   } finally {
@@ -373,6 +373,17 @@ export async function fetchStock(no, pass, gasUrl) {
   } catch (e) {
     return { error: e.message };
   }
+}
+
+/**
+ * 棚卸しアプリのスプシ「在庫一覧」を読む。{ items: [{ name, asin, jan, quantity }], updatedAt }。
+ * 接続先は仕入れシートのGASとは別（棚卸しアプリの inventory-sheet.gs）
+ */
+export async function fetchInventory(url) {
+  const body = await fetchJson(`${url}${url.includes('?') ? '&' : '?'}action=list`, WAIT_SEC.list, '棚卸しのGAS');
+  if (body.ok && body.inventorySheet && Array.isArray(body.items)) return { items: body.items, updatedAt: body.updatedAt || '' };
+  if (/^不明なaction/.test(body.error || '')) throw new Error('棚卸しのスプシのGASが古い版です。inventory-sheet.gs の v1.1.0 以上に貼り替えて、新バージョンでデプロイしてください');
+  throw new Error(body.ok ? '「棚卸しのスプシURL」が、棚卸しアプリの「スプシ連携」のURLと違うようです。設定を確認してください' : body.error || '在庫一覧を読めませんでした');
 }
 
 /**

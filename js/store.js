@@ -8,6 +8,7 @@
 
 export const SETTINGS_KEY = 'asinScanner.settings.v1';
 export const HISTORY_KEY = 'asinScanner.history.v1';
+const COUNT_KEY = 'asinScanner.count.v1';
 const HISTORY_LIMIT = 300;
 const RANGE_DAYS = [30, 90, 180, 0];   // グラフの期間。0 は全期間
 
@@ -16,6 +17,7 @@ const DEFAULT_SETTINGS = {
   keepaApiKey: '',
   gasUrl: '',
   stockPass: '',            // 在庫QRの合言葉（スプシで決めたもの）。端末ごとに1回だけ入れる
+  inventoryUrl: '',         // 棚卸しアプリのスプシ連携GAS（在庫一覧を読む）
   preferProxy: false,       // 手入力キーがあっても、KeepaをGAS経由で引きたいとき
   fetchOffers: false,       // 出品者一覧まで取る（Keepaのトークンを多く消費する）
   includeReferralTax: true, // 紹介料に消費税10%を足す
@@ -103,11 +105,31 @@ export function clearHistory() {
   try { localStorage.removeItem(HISTORY_KEY); } catch (e) { /* 保存を止めているブラウザ */ }
 }
 
+/** 数えている途中の棚卸し。{ counts, info }。端末を閉じても続きから数えられる */
+export function loadCount() {
+  try {
+    const saved = JSON.parse(localStorage.getItem(COUNT_KEY));
+    if (saved && Array.isArray(saved.counts) && saved.info) return { counts: saved.counts, info: saved.info };
+  } catch (e) { /* 読めない・壊れている */ }
+  return { counts: [], info: {} };
+}
+
+export const saveCount = ({ counts, info }) => write(COUNT_KEY, { counts, info });
+
 // 「-196℃」「=…」のような商品名は、表計算ソフトが数式と思ってエラーになる
 // （よそから来た商品名に数式が仕込まれていても動かないように、文字だと示す ' を付ける）
-const asText = (v) => (/^[=+\-@\t\r]/.test(v) ? "'" + v : v);
+export const asText = (v) => (/^[=+\-@\t\r]/.test(v) ? "'" + v : v);
 
-/** 履歴をCSVにする。Excel(cp932)でも文字化けしないようBOMを付ける */
+/** 行の並びをCSVにする。Excel(cp932)でも文字化けしないようBOMを付ける */
+export function csvText(rows) {
+  const esc = (v) => {
+    const s = String(v ?? '');
+    return /[",\n]/.test(s) ? '"' + s.replace(/"/g, '""') + '"' : s;
+  };
+  return '\ufeff' + rows.map((r) => r.map(esc).join(',')).join('\r\n');
+}
+
+/** 履歴をCSVにする */
 export function historyToCsv(list) {
   const head = ['日時', 'JAN', 'ASIN', '商品名', '判定', '出品規制',
     '想定売価', '仕入値', '粗利', '利益率%', '30日販売数', '新品出品者数'];
@@ -120,11 +142,7 @@ export function historyToCsv(list) {
     !x.cost || x.marginPct === null || x.marginPct === undefined ? '' : x.marginPct.toFixed(1),
     x.drops30 ?? '', x.countNew ?? '',
   ]);
-  const esc = (v) => {
-    const s = String(v ?? '');
-    return /[",\n]/.test(s) ? '"' + s.replace(/"/g, '""') + '"' : s;
-  };
-  return '﻿' + [head, ...rows].map((r) => r.map(esc).join(',')).join('\r\n');
+  return csvText([head, ...rows]);
 }
 
 function round(v) {
